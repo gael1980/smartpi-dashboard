@@ -3,8 +3,20 @@
 [Documentation française](README.md) · [Changelog (French)](CHANGELOG.md) · [Marketplace preparation (French)](docs/MARKETPLACE.md)
 
 A native Home Assistant sidebar panel for SmartPI diagnostics, learning progress,
-Recorder charts and explicit temperature/preset selection. The dashboard UI is
-currently in French. Setup translations are provided in English and French.
+Recorder charts and explicit temperature/preset selection.
+
+## Compatibility and language
+
+The panel supports SmartPI 1.0 and earlier releases that publish diagnostics
+with `schema_version: 2` and both `live` and `history` blocks. The interface follows
+your Home Assistant profile language. French and English are available. Other
+languages use the English interface with their own regional formats.
+
+With SmartPI 1.0, the panel shows the published setpoint, anticipated temperature,
+P/I terms, response model and the states of the new calibration and learning
+pulses. Hydronic heating and room model diagnostics appear when SmartPI publishes
+them. The Thermal Twin, ETA and FF2/FF3 details remain available for publications
+from earlier versions that include them.
 
 ## Preview
 
@@ -21,13 +33,7 @@ Active collection and degraded states keep their progress bars visible.
 
 ![Compact model monitoring](docs/images/surveillance-modele.png)
 
-Version 0.4 adds timestamped historical replay, session room comparisons grouped
-by recorded unit, and prospective response summaries using the thermostat's raw
-target. Missing archived units stay unknown. The Twin notebook separates the
-published best-case ETA from observed arrival; no accuracy score or predictive
-interval is invented. [Methods and exclusions (French)](docs/MEASUREMENT_METHODS.md).
-
-[Historical replay](docs/images/relecture-historique.png) · [Room comparison and response episodes](docs/images/comparaison-episodes.png)
+Timestamped historical replay and session room comparison remain available. [Methods and limits (French)](docs/MEASUREMENT_METHODS.md).
 
 ## Requirements
 
@@ -62,17 +68,13 @@ Selections are previews until **Apply**. Only the linked thermostat's temperatur
 or preset can be changed. Schedules remain managed by your existing scheduler;
 there are no automatic PI adjustments or calibration actions.
 
-The thermal journey explains FF-led maintenance heating when supported by the
+With SmartPI 0.6, the thermal journey explains FF-led maintenance heating when supported by the
 published signals. Recent, reliable Twin step outputs appear beside the command
 with a dotted marker; unavailable ETA values have a brief explanation.
 
 The Twin ETA is shown only when available, reliable and recent. It is a published
 best-case estimate, not a guarantee of arrival time.
 
-The observatory stores comfort notes, command receipts, descriptive trials and
-prospective Twin forecasts locally in Home Assistant's native `.storage` directory,
-including while the panel is closed. Data is bounded and can be deleted from the
-panel. No external account or API token is required. Observations do not establish
-causality or energy savings.
+Comfort bookmarks, trials, receipts and Twin notebooks, including their background collection and storage API, have been removed. The explicit temperature/preset controls remain. Any existing Home Assistant notebook file is untouched and is no longer read or written.
 
 Licensed under [MIT](LICENSE); bundled library notices are included in the component.

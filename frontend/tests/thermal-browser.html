@@ -18,24 +18,12 @@ const climate={entity_id:'climate.demo_salon',state:'heat',last_updated:date(),a
 sensor.last_updated=climate.last_updated;
 const calls=[];
 let reject=false,pending;
-let metadataReject=false,metadataPending;
-const books={};let sequence=0;const metadata=[];
-const getBook=id=>books[id]??=( {current:null,bookmarks:[],receipts:[],trials:[],forecasts:[]} );
+const reads=[];
 const hass={states:{[sensor.entity_id]:sensor,[climate.entity_id]:climate},callWS:async msg=>{
- if(msg.type!=='smartpi_dashboard/observatory')return[];
- metadata.push(msg);if(metadataReject)throw Error('Stockage local refusé.');
- const book=getBook(msg.entity_id),p=msg.payload??{},now=Date.now()/1000,id=()=>String(++sequence);
- if(msg.action==='receipt_begin'){const r={id:id(),started_at:now,status:'pending',choice:p.choice,unit:'°C',service_result:'pending',confirmed_at:null};book.receipts.push(r);return{id:r.id}}
- if(msg.action==='receipt_finish'){const r=book.receipts.find(r=>r.id===p.id);if(r)r.service_result=p.success?'accepted':'uncertain';return{id:p.id}}
- if(msg.action==='bookmark_save')book.bookmarks.push({id:id(),label:p.label,created_at:now,temperature:sensor.attributes.live.temperature.indoor,target:climate.attributes.temperature,preset:climate.attributes.preset_mode,outdoor:8,unit:'°C'});
- if(msg.action==='trial_start')book.trials.push({id:id(),label:p.label,started_at:now,status:'pending',target:climate.attributes.temperature,unit:'°C',baseline:19.2,outdoor:8,feedback:'unknown',missing_publications:0,summary:{publications:0,first_at:null,last_at:null,minimum:null,maximum:null,last:null,max_abs_error:null,outdoor_min:null,outdoor_max:null}});
- if(msg.action==='trial_stop'){const t=book.trials.find(t=>t.id===p.id);t.status='finished';t.ended_at=now;t.reason='Arrêt demandé par l’utilisateur'}
- if(msg.action==='trial_feedback'){book.trials.find(t=>t.id===p.id).feedback=p.feedback}
- for(const group of ['bookmarks','trials','forecasts','receipts'])if(msg.action===group.slice(0,-1)+'_delete')book[group]=book[group].filter(x=>x.id!==p.id);
- if(msg.action==='clear')for(const group of ['bookmarks','trials','forecasts','receipts'])book[group]=[];
- const result=structuredClone(book);if(msg.action==='get'&&metadataPending)await metadataPending;return result;
+ reads.push(msg);if(msg.type!=='history/history_during_period')throw Error('Unexpected WebSocket command');
+ return {[msg.entity_ids[0]]:[]};
 },callService:async(...args)=>{calls.push(args);if(reject)throw Error('Commande refusée : droits insuffisants.');if(pending)await pending;}};
 function publish(){panel.hass={...hass,states:{...hass.states}};}
 publish();
-window.thermalFixture={panel,hass,sensor,climate,calls,publish,metadata,getBook,setMetadataReject(value){metadataReject=value},setMetadataPending(value){metadataPending=value},setReject(value){reject=value},setPending(value){pending=value}};
+window.thermalFixture={panel,hass,sensor,climate,calls,publish,reads,setReject(value){reject=value},setPending(value){pending=value}};
 </script>

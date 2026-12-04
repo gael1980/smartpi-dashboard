@@ -4,6 +4,7 @@ import uPlot from "uplot";
 import plotCSS from "uplot/dist/uPlot.min.css";
 import { sameSampleContext, valueAt, type LearningMark, type Sample } from "../utils/timeseries";
 import {commandPair, DiagnosticProjection} from "../utils/diagnostic-projection";
+import {tr, locale} from "../i18n";
 export interface Curve {
   label: string;
   path: string;
@@ -84,16 +85,16 @@ export class TimeChart extends LitElement {
       }));
   }
   private toggleSeries(index: number) {
-    const label = this.curves[index].label;
-    const show = this.hiddenCurves.has(label);
+    const path = this.curves[index].path;
+    const show = this.hiddenCurves.has(path);
     if (this.plot) this.plot.setSeries(index + 1, { show });
-    if (show) this.hiddenCurves.delete(label);
-    else this.hiddenCurves.add(label);
+    if (show) this.hiddenCurves.delete(path);
+    else this.hiddenCurves.add(path);
     this.requestUpdate();
   }
   showCurve(path: string) {
     const index = this.curves.findIndex((curve) => curve.path === path);
-    if (index >= 0 && this.hiddenCurves.has(this.curves[index].label))
+    if (index >= 0 && this.hiddenCurves.has(this.curves[index].path))
       this.toggleSeries(index);
   }
   private continuous(previous: Sample, current: Sample) {
@@ -155,7 +156,7 @@ export class TimeChart extends LitElement {
       const model = mark.kind === "A" || mark.kind === "B";
       const upper = mark.kind === "A" || mark.kind === "Chauffe";
       const y = model
-        ? mark.temperature === null || this.hiddenCurves.has("Intérieure mesurée")
+        ? mark.temperature === null || this.hiddenCurves.has("temperature.indoor")
           ? top + size * (upper ? 1 : 3)
           : Math.max(top + size * 2, Math.min(top + height - size * 6,
               u.valToPos(mark.temperature, "y", true))) + size * (upper ? -1.1 : 1.1)
@@ -195,14 +196,7 @@ export class TimeChart extends LitElement {
     if (!this.isConnected) return;
     const target = this.renderRoot.querySelector<HTMLElement>(".plot");
     if (!target) return;
-    const previous = this.plot;
-    if (previous)
-      previous.series.forEach((s, i) => {
-        if (i && typeof s.label === "string") {
-          if (s.show === false) this.hiddenCurves.add(s.label);
-          else this.hiddenCurves.delete(s.label);
-        }
-      });
+    const curves = this.curves;
     this.dispose();
     if (
       !this.samples.length ||
@@ -247,12 +241,12 @@ export class TimeChart extends LitElement {
             values: (_u, ticks) =>
               ticks.map(
                 (t) =>
-                  new Date(t * 1000).toLocaleDateString(undefined, {
+                  new Date(t * 1000).toLocaleDateString(locale(), {
                     month: "2-digit",
                     day: "2-digit",
                   }) +
                   "\n" +
-                  new Date(t * 1000).toLocaleTimeString(undefined, {
+                  new Date(t * 1000).toLocaleTimeString(locale(), {
                     hour: "2-digit",
                     minute: "2-digit",
                   }),
@@ -263,7 +257,7 @@ export class TimeChart extends LitElement {
             stroke: text,
             values: (_u, ticks) =>
               ticks.map((v) =>
-                v.toLocaleString(undefined, { maximumFractionDigits: 6 }),
+                v.toLocaleString(locale(), { maximumFractionDigits: 6 }),
               ),
             grid: { stroke: "rgba(128,128,128,.15)" },
             size: 65,
@@ -271,9 +265,9 @@ export class TimeChart extends LitElement {
         ],
         series: [
           {
-            label: "Date",
+            label: tr("Date"),
             value: (_u, v) =>
-              v == null ? "—" : new Date(v * 1000).toLocaleString(),
+              v == null ? "—" : new Date(v * 1000).toLocaleString(locale()),
           },
           ...this.curves.map((c) => ({
             label: c.label,
@@ -296,13 +290,13 @@ export class TimeChart extends LitElement {
               }
               return merged;
             },
-            show: !this.hiddenCurves.has(c.label),
+            show: !this.hiddenCurves.has(c.path),
             paths: c.step ? uPlot.paths.stepped!({ align: 1 }) : undefined,
             points: { show: this.samples.length < 3 },
             value: (_u: uPlot, v: number) =>
               v == null
-                ? "Indisponible"
-                : `${v.toLocaleString(undefined, { maximumFractionDigits: c.unit.includes("min") ? 6 : 3 })} ${c.unit}`,
+                ? tr("Indisponible")
+                : `${v.toLocaleString(locale(), { maximumFractionDigits: c.unit.includes("min") ? 6 : 3 })} ${c.unit}`,
           })),
         ],
         hooks: {
@@ -336,11 +330,10 @@ export class TimeChart extends LitElement {
             (u) => {
               if (u.status !== 1 || u !== this.plot) return;
               u.series.forEach((series, i) => {
-                if (i && typeof series.label === "string") {
-                  if (series.show === false)
-                    this.hiddenCurves.add(series.label);
-                  else this.hiddenCurves.delete(series.label);
-                }
+                const path = curves[i - 1]?.path;
+                if (path === undefined) return;
+                if (series.show === false) this.hiddenCurves.add(path);
+                else this.hiddenCurves.delete(path);
               });
               this.requestUpdate();
             },
@@ -400,11 +393,11 @@ export class TimeChart extends LitElement {
     const publication = selected ?? visible.at(-1);
     const showLatest = !selected;
     return html`<h3>${this.heading}</h3>
-      <div class="series-controls" role="group" aria-label="Séries affichées">
+      <div class="series-controls" role="group" aria-label="${tr("Séries affichées")}">
         ${this.curves.map(
           (c, i) =>
             html`<button
-              aria-pressed=${!this.hiddenCurves.has(c.label)}
+              aria-pressed=${!this.hiddenCurves.has(c.path)}
               @click=${() => this.toggleSeries(i)}
             >
               <span style=${"background:" + c.color} aria-hidden="true"></span
@@ -425,29 +418,29 @@ export class TimeChart extends LitElement {
           if (time !== undefined) this.inspect(time);
         } }}></div>
       <slot name="context-bars"></slot>
-      ${publication ? html`<div class="publication-values" aria-label="Valeurs de la publication">
-        <div class="publication-date">${showLatest ? "Dernière publication de la fenêtre" : "Publication sélectionnée"}
-          · <time datetime=${new Date(publication.time * 1000).toISOString()}>${new Date(publication.time * 1000).toLocaleString()}</time>
-          ${!showLatest ? html`<button type="button" @click=${() => {if (this.inspectable) this.inspect(visible.at(-1)!.time); else this.legendTime = null;}}>Dernière publication</button>` : ""}</div>
+      ${publication ? html`<div class="publication-values" aria-label="${tr("Valeurs de la publication")}">
+        <div class="publication-date">${showLatest ? tr("Dernière publication de la fenêtre") : tr("Publication sélectionnée")}
+          · <time datetime=${new Date(publication.time * 1000).toISOString()}>${new Date(publication.time * 1000).toLocaleString(locale())}</time>
+          ${!showLatest ? html`<button type="button" @click=${() => {if (this.inspectable) this.inspect(visible.at(-1)!.time); else this.legendTime = null;}}>${tr("Dernière publication")}</button>` : ""}</div>
         <dl>${this.curves.map(c => {
           const value = this.seriesValue(publication, c);
-          return html`<div class=${this.hiddenCurves.has(c.label) ? "series-muted" : ""}>
+          return html`<div class=${this.hiddenCurves.has(c.path) ? "series-muted" : ""}>
             <dt><span style=${"background:" + c.color} aria-hidden="true"></span>${c.label}</dt>
-            <dd>${value === null ? "Absente à cet instant" : value.toLocaleString(undefined, {maximumFractionDigits: 3}) + " " + c.unit}</dd>
+            <dd>${value === null ? tr("Absente à cet instant") : value.toLocaleString(locale(), {maximumFractionDigits: 3}) + " " + c.unit}</dd>
           </div>`;
         })}</dl>
-      </div>` : html`<p>Aucune publication dans cette fenêtre.</p>`}
+      </div>` : html`<p>${tr("Aucune publication dans cette fenêtre.")}</p>`}
       ${!count
-        ? html`<p>Aucune valeur disponible pour cette fenêtre.</p>`
+        ? html`<p>${tr("Aucune valeur disponible pour cette fenêtre.")}</p>`
         : html`<details>
             <summary>
-              Table de données accessible · ${count} publications
+              ${tr("Table de données accessible")} · ${count} ${tr("publications")}
             </summary>
             <div class="table">
               <table>
                 <thead>
                   <tr>
-                    <th>Date locale</th>
+                    <th>${tr("Date locale")}</th>
                     ${this.curves.map(
                       (c) => html`<th>${c.label} (${c.unit})</th>`,
                     )}
@@ -459,12 +452,12 @@ export class TimeChart extends LitElement {
                       html`<tr>
                         <td>${this.inspectable
                           ? html`<button type="button" aria-pressed=${s.time === this.selectedTime}
-                              @click=${() => this.inspect(s.time)}>${new Date(s.time * 1000).toLocaleString()}</button>`
-                          : new Date(s.time * 1000).toLocaleString()}</td>
+                              @click=${() => this.inspect(s.time)}>${new Date(s.time * 1000).toLocaleString(locale())}</button>`
+                          : new Date(s.time * 1000).toLocaleString(locale())}</td>
                         ${this.curves.map(
                           (c) =>
                             html`<td>
-                              ${this.seriesValue(s, c) ?? "Indisponible"}
+                              ${this.seriesValue(s, c) ?? tr("Indisponible")}
                             </td>`,
                         )}
                       </tr>`,
@@ -473,8 +466,7 @@ export class TimeChart extends LitElement {
               </table>
             </div>
             <p>
-              200 dernières publications maximum dans la table ; courbe
-              complète.
+              ${tr("200 dernières publications maximum dans la table ; courbe complète.")}
             </p>
           </details>`}`;
   }

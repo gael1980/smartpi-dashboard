@@ -26,8 +26,6 @@ class IntegrationTests(unittest.TestCase):
         history = (ROOT / "frontend/src/services/history.ts").read_text()
         self.assertRegex(history, r"type:\s*[\"']history/history_during_period[\"']")
         self.assertEqual(sources.count("await hass.callWS<unknown>"), 1)
-        metadata = (ROOT / "frontend/src/services/observatory.ts").read_text()
-        self.assertIn('type: "smartpi_dashboard/observatory"', metadata)
         for source in (ROOT / "frontend/src").rglob("*.ts"):
             if source.as_posix().endswith("services/climate.ts"):
                 self.assertEqual(source.read_text().count("await hass.callService("), 2)
@@ -35,10 +33,13 @@ class IntegrationTests(unittest.TestCase):
                 self.assertIn('"climate", "set_preset_mode"', source.read_text())
             else:
                 self.assertNotIn(".callService(", source.read_text())
-            if source.name not in ("history.ts", "observatory.ts"):
+            if source.name != "history.ts":
                 self.assertNotIn(".callWS(", source.read_text())
                 self.assertNotIn(".callWS<", source.read_text())
+        self.assertNotIn("smartpi_dashboard/observatory", sources)
         backend = "\n".join(p.read_text() for p in COMPONENT.glob("*.py"))
+        self.assertNotIn("helpers.storage", backend)
+        self.assertNotIn("EVENT_STATE_CHANGED", backend)
         for forbidden in ("services.async_call", "states.async_set", "async_update_entry", "async_register_entity_service"):
             self.assertNotIn(forbidden, backend)
 

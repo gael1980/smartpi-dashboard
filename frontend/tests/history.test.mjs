@@ -109,7 +109,7 @@ test("events distinguish filtered setpoint variations and phase changes; no brid
   ]);
   assert.equal(
     observedEvents([a, b])[0].label,
-    "Consigne filtrée 19 → 19.1 unité source",
+    "Consigne filtrée 19 → 19,1 unité source",
   );
 });
 test("Twin historical values require recorded live and reliability; history standard gives no Twin", () => {

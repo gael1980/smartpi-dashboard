@@ -4,11 +4,24 @@ Panneau de supervision SmartPI pour Home Assistant, avec sélection explicite de
 
 [English setup guide](README.en.md) · [Historique complet](CHANGELOG.md) · [Préparation Marketplace](docs/MARKETPLACE.md)
 
+## Compatibilité et langue
+
+Le panneau prend en charge SmartPI 1.0 et les versions antérieures qui publient
+des diagnostics avec `schema_version: 2` et les blocs `live` et `history`.
+Il suit la langue du profil Home Assistant. Le français et l’anglais sont disponibles.
+Les autres langues utilisent l’interface anglaise et leurs formats régionaux.
+
+Sur SmartPI 1.0, les diagnostics affichent la consigne publiée, la température
+anticipée, les termes P/I, le modèle de réponse et les états des nouvelles impulsions
+de calibration et d’apprentissage. Les diagnostics de chauffage à eau et du modèle
+de pièce apparaissent lorsque SmartPI les publie. Le Twin, l’ETA et le détail FF2/FF3
+restent accessibles sur les publications des versions antérieures qui les fournissent.
+
 ## Aperçu
 
 Ces captures utilisent uniquement des données de démonstration synthétiques.
 
-**Version 0.5.0** : modes nommés et colorés,
+**Captures de la version 0.5.0** : modes nommés et colorés,
 consignes normale et filtrée, remplissage représentant la commande appliquée.
 Les vues sont descriptives : aucune énergie ni qualité globale du PI n’est déduite du seul pourcentage de commande.
 
@@ -33,12 +46,7 @@ place à un résumé compact ; mesures, fiabilité et motifs restent dépliables
 
 ![Vue de supervision et graphique de température](docs/images/supervision.png)
 
-La version 0.4 ajoute une relecture historique, une comparaison des pièces sur
-axes communs et des bilans prospectifs par consigne. Le carnet Twin distingue
-meilleur cas annoncé et atteinte observée ; les scores impossibles à justifier
-restent indisponibles. [Méthodes, unités et exclusions](docs/MEASUREMENT_METHODS.md).
-
-[Relecture historique](docs/images/relecture-historique.png) · [Comparaison des pièces et bilans par épisode](docs/images/comparaison-episodes.png)
+La relecture historique et la comparaison des pièces restent disponibles. [Méthodes et limites](docs/MEASUREMENT_METHODS.md).
 
 ## Principes
 - Deux actions explicites : température et preset du thermostat sélectionné, via les services climate officiels.
@@ -50,7 +58,7 @@ restent indisponibles. [Méthodes, unités et exclusions](docs/MEASUREMENT_METHO
 
 ## État du développement
 
-**Version 0.5.0** — panneau natif avec graphiques température/consigne, commandes,
+**Vues historiques de la version 0.5.0 avec SmartPI 0.6** — panneau natif avec graphiques température/consigne, commandes,
 écart filtré et modèle A/B sur 1–48 h. Zoom, déplacement, curseurs synchronisés,
 légende interactive, tables accessibles, schéma logique cliquable et chaîne U.
 Le trajet thermique réunit température mesurée, consigne brute du thermostat et presets publiés.
@@ -64,20 +72,7 @@ annulent un choix devenu obsolète ; les plannings restent gérés à l’extér
 L’ETA est affiché uniquement quand le Twin et son délai publié sont disponibles,
 fiables et récents. Il décrit un meilleur cas, sans prédiction pour un preset en aperçu.
 
-**Mon observatoire** ajoute quatre vues : reçus de commande, souvenirs de confort,
-essais descriptifs et carnet prospectif du Twin. « Qui a la main ? » reprend les
-priorités publiées ; les conseils apparaissent avant validation d’un choix.
-Un souvenir prépare une température à valider. Un essai observe le réglage déjà
-actif et permet de noter son ressenti, sans changer la régulation.
-
-Le carnet reste local à Home Assistant, même panneau fermé. Son API est réservée
-aux administrateurs. Conservation par pièce : 48 h / 1 200 points récents,
-50 reçus, 50 essais et 100 prévisions sur 30 jours ; 30 souvenirs jusqu’à suppression.
-Le fichier est privé et les écritures sont atomiques. Les sauvegardes demandées
-depuis le panneau sont confirmées par relecture ; un délai dépassé reste un
-résultat incertain, sans renvoi automatique. Les données se suppriment depuis le panneau. Aucun historique Twin passé n’est
-reconstruit. Un délai annoncé reste un meilleur cas et une évolution mesurée
-ne prouve pas qu’elle a été causée par le chauffage.
+Les souvenirs/favoris, essais, reçus et carnets Twin ont été retirés, ainsi que leur collecte et leur stockage spécifiques. Le réglage explicite de température et les presets du thermostat restent disponibles.
 
 Les vues Supervision, Régulation en direct, Santé du modèle et Apprentissage
 proposent un mode expert.
@@ -136,7 +131,7 @@ au code SmartPI, l'architecture et les limites scientifiques.
   HA 2026.11.0 et installée sur HA 2026.11.1.
 - SmartPI installé et des capteurs Diagnostics exposant `schema_version: 2`,
   `live` et `history`. Le panneau ne remplace pas l’intégration du thermostat.
-- Compte administrateur pour le panneau et son carnet local.
+- Compte administrateur pour le panneau.
 - Recorder est facultatif : sans historique exploitable, le panneau propose
   l’observation de session, explicitement séparée des données Recorder.
 
@@ -202,14 +197,11 @@ La CI exécute également ce groupe dans un job dédié.
 Pour vérifier le rendu sans HA, servir la racine du dépôt avec un serveur HTTP
 local et ouvrir `frontend/tests/browser.html` : uniquement des données synthétiques,
 aucune connexion à Home Assistant. `window.auditResult` donne les contrôles du scénario.
-Le frontend utilise `hass.states`, l’API de métadonnées `smartpi_dashboard/observatory`
-et une seule commande de lecture historique
+Le frontend utilise `hass.states` et une seule commande de lecture historique
 `history/history_during_period` via la connexion HA authentifiée. Les deux actions de sélection sont isolées dans
 `services/climate.ts` et nécessitent une validation explicite. La liaison climate exige la référence explicite
 `specific_states.regulation_diagnostics` ; les noms d'entités ne constituent pas une preuve.
-Le serveur observe les états déjà publiés, sans sonder les appareils, et conserve
-le carnet dans le Store natif `.storage/smartpi_dashboard.observatory`. Il ne crée
-ni entité ni service de régulation.
+Le backend enregistre uniquement le panneau ; aucun carnet ni collecte de fond. L’ancien Store éventuel n’est plus lu ni écrit ; cette modification locale ne supprime aucun fichier de Home Assistant.
 Les valeurs non fiables sont masquées dans les champs interprétés ; le JSON brut
 reste destiné à l'inspection technique et ne valide aucune estimation.
 

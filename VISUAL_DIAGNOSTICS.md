@@ -1,34 +1,45 @@
 # Visual diagnostics 0.3
 
-## Corrections de fidélité et suspensions — développement après 0.4.0
+## SmartPI 1.0.0 et publications antérieures
+
+La version SmartPI et le numéro de schéma évoluent indépendamment. SmartPI 0.6.7
+et 1.0.0 publient tous deux le schéma 2. Le panneau reconnaît les champs propres
+à 1.0 sur chaque publication, y compris `history.temperature.anticipated` quand
+sa valeur est nulle. Chaque série conserve les lacunes de sa propre source.
+
+| Vue / donnée | SmartPI antérieur à 1.0 (schéma 2) | SmartPI 1.0.0 |
+| --- | --- | --- |
+| Température et consigne | `temperature.indoor`, `setpoint.filtered_setpoint` | `temperature.indoor`, `temperature.setpoint` et `temperature.anticipated`. Les deux références de consigne gardent des courbes distinctes dans une fenêtre mixte. |
+| Écart descriptif | Consigne filtrée − mesure intérieure | Consigne publiée − mesure intérieure. Le calcul utilise un seul échantillon. Les segments se coupent à la migration et le résumé refuse de mélanger les deux références. |
+| PI | `analysis.control.error_p` et `temperature.error` | P utilise l’erreur sur la température anticipée, I l’erreur brute. Les deux erreurs sont signées par le mode de régulation. Les contributions `power.p_percent` et `power.i_percent` sont des valeurs publiées en % de commande. `analysis.control.deadband_integral_percent` est une vitesse relative. |
+| Voie directe | Hystérésis et ancienne calibration | `control.mode` signale l’hystérésis ou la coupure de chauffe. `control.phase=Calibration` identifie une impulsion de calibration. `learning.start.pulse` distingue une impulsion d’apprentissage de la régulation PI entre impulsions. |
+| Feedforward | FF2/FF3 et trajet Twin selon publication | `feedforward.source` et `power.ff_percent`. Les vues de trajectoire, Twin, ETA et ancienne autocalibration sont masquées pour cette génération. |
+| Modèle de réponse | Temps morts par mode avec drapeaux de fiabilité | `model.dead_time_s`, `model.response_time_constant_s`, `model.response_source` et `model.response_confidence` du mode publié. Le temps mort effectif est celui publié. `model.tau_min` reste soumis à `model.tau_reliable`. |
+| Apprentissage et calibration | Compteurs et motifs du direct selon disponibilité | `learning.start`, `learning.block_reason` et `calibration` du direct. Recorder reçoit notamment les étapes et motifs d’apprentissage et l’état de calibration, sans les compteurs d’impulsions. |
+| Chauffage à eau et modèle de pièce | — | `water` et `room_model`. Les erreurs de prévision du modèle de pièce décrivent son suivi expérimental. Le modèle de pièce sert à l’observation. |
+
+Les états et valeurs du direct viennent de `live`. Pour une publication
+historique, le panneau utilise son `history` et son éventuel `live` archivé.
+La confiance et la liaison du thermostat actuel ne sont jamais reportées sur un
+point du passé. Les sections suivantes décrivent les vues introduites sur les
+versions antérieures.
+
+[Publication SmartPI 1.0.0](https://github.com/KipK/vtherm_smartpi/releases/tag/1.0.0) ·
+[Diagnostic direct 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/smartpi/diagnostics.py) ·
+[Historique 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py) ·
+[Historique 0.6.7](https://github.com/KipK/vtherm_smartpi/blob/0.6.7/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py).
+
+## Simplification locale — 16 novembre 2026
+
+L’observatoire personnel, souvenirs/favoris, essais, reçus et carnet Twin sont supprimés avec leurs historiques, API, Store et collecte de fond. Les bilans d’épisodes et pistes de suspensions issus de ce carnet sont également retirés. Aucun fichier de Home Assistant n’est effacé par cette modification locale.
 
 | Vue / donnée | Source vérifiée | Convention |
 | --- | --- | --- |
-| Sécurité | VTherm `safety_manager.safety_state` | `on` / `off` → vrai / faux ; état inconnu conservé. `is_safety_configured=false` est explicitement inactif. |
-| Délestage | VTherm `power_manager.overpowering_state` | Même convention, avec `is_power_configured`. Ne pas lire la propriété Python interne `is_overpowering_detected`. |
-| Fenêtre | `window_manager.{window_state,window_auto_state,is_window_bypass}` et indicateurs de configuration | Détection manuelle/automatique ; bypass publié prioritaire. Manque d’information reste inconnu. |
-| Barres de suspension | Projection bornée des points du carnet local, `suspensions_observed_at` | Horodatage de l’observation VTherm distinct de la publication SmartPI. Trois pistes sous la température, même axe temporel ; actif, inactif, inconnu. |
-| Relecture PI | SmartPI `history.control.{kp,ki}`, `history.temperature.integral_error` | Restitution des archives ; repli possible seulement sur le `live` archivé de cette même publication. Null explicite conservé. Aucune confiance actuelle héritée. |
-| Unités | Métadonnées archivées de chaque publication | `unité source` si absent ; refus des axes/agrégats thermiques mélangeant des unités. Les courbes de commande restent disponibles. |
+| Courbes et relecture | `history` archivé par Recorder : température intérieure/consigne filtrée, quatre commandes, A/B, Kp/Ki et intégrale | Requêtes officielles bornées à 48 h ; session séparée, aucune interpolation. |
+| Inspecteur historique et schéma | `archivedDiagnostic` projette les champs `history` de la même publication, avec repli sur son `live` archivé uniquement si le champ est absent | Projection commune de l’inspecteur et du schéma historique. Null explicite et zéro conservés ; aucune fiabilité ou liaison actuelle héritée. |
+| Détail non archivé | Motifs, état intégral, Twin, fiabilité | Afficher « Non archivé » ; ne pas substituer une ancienne valeur au direct. |
 
-Les pistes du carnet local sont explicitement séparées de la provenance
-Recorder/session des courbes. Aucun historique de suspension n’est reconstruit
-à partir de l’état actuel. Les anciens points sans `suspensions_observed_at`
-restent inconnus pour ces pistes ; aucun rattrapage rétroactif. Les changements
-de suspension créent des frontières sans mesure de température. Les intervalles
-sont interrompus au changement de liaison, au-delà de 10 minutes entre observations
-et après la dernière observation. La table accessible énumère les plages actives ;
-une plage ne constitue pas une attribution causale d’une variation thermique.
-
-Sources : SmartPI SHA `43cd4f05f03da65fb4d1d4a4adecbd9d100d5bec`
-(`smartpi/diagnostic_history.py`) ; VTherm SHA
-`e0b0a2f88b543ec2d68f344542407df2a90a5c46`
-(`feature_window_manager.py`, `feature_safety_manager.py`, `feature_power_manager.py`).
-Les bornes, droits admin et actions fermées de l’observatoire restent conservés.
-`get` sans entité ne retourne que l’inventaire borné des carnets orphelins ;
-les seules actions sans source sur un carnet existant sont lecture et effacement.
-La suppression exige une confirmation explicite dans l’interface.
-
+Contrat vérifié dans [diagnostic_history.py](https://github.com/KipK/vtherm_smartpi/blob/master/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py), blob `d4126ad965fa8a73e7e9cef01adce45c6caddfbb`. Le capteur standard déclare `_unrecorded_attributes = {"live"}` ([sensor.py](https://github.com/KipK/vtherm_smartpi/blob/master/custom_components/vtherm_smartpi/sensor.py), blob `d72860d516cfa38ffa385fefae566088758e090d`). Recorder ne peut restituer un champ exclu par l’intégration ou une donnée purgée. Les états et motifs actuels restent fournis par les diagnostics et le climate lié.
 
 ## Explications SmartPI ajoutées après l’audit
 
@@ -114,90 +125,12 @@ Champ confronté au builder `_build_power` du diagnostic SmartPI au commit
 `applied_percent` provient de `algo.u_applied`, séparé de `u_cmd` et `u_limited`.
 Cette lecture ciblée ne remplace pas les revues antérieures des autres champs.
 
-## Durcissement (0.3.1)
-
-Les requêtes de métadonnées sont validées par action avant toute mutation :
-champs autorisés, types, noms et identifiants bornés. Limites globales de l’API
-administrateur : 120 lectures et 30 mutations par minute ; les flux sont séparés.
-Les commandes climate conservent leur validation explicite et ne sont pas
-renvoyées automatiquement si le reçu échoue.
-
-Le Store HA utilise `private=True` (fichier 0600) et `atomic_writes=True`.
-Comme `Store.async_save` peut seulement journaliser une erreur d’écriture,
-chaque mutation utilisateur ajoute un identifiant de sauvegarde et vérifie sa
-présence par un second Store en lecture seule, sans sauvegarde en attente.
-Un échec reste non confirmé ; la mutation peut être présente en mémoire :
-actualiser avant de réessayer. Le journal de mesures reste sauvegardé en différé
-par HA ; une coupure brutale peut perdre les dernières observations non écrites.
-
-Les requêtes sont sérialisées. L’arrêt ferme l’accès aux nouvelles opérations,
-attend la sauvegarde active, détache les écouteurs et confie la dernière écriture
-au Store natif. Une écriture différée déjà programmée n’est pas repoussée
-par les publications suivantes : le flux continu ne peut pas affamer la sauvegarde.
-Les événements reçus pendant l’écriture ne sont pas écrasés par
-un ancien instantané. Une structure de carnet incompatible est refusée avant
-mutation ; les données ne sont pas remplacées silencieusement. La récupération
-JSON corrompu reste celle du Store HA natif et de ses sauvegardes de corruption.
-
-Le frontend valide les objets imbriqués nécessaires au rendu et borne les listes.
-Les textes personnels sont rendus comme texte Lit ; aucun HTML utilisateur n’est
-interprété. Les retours tardifs restent invalidés ; débrancher/rebrancher le
-panneau pendant une sauvegarde ne laisse pas ses contrôles bloqués. Le choix
-climate est copié avant l’attente puis revalidé juste avant le service.
-
-## Observatoire personnel (0.3.0)
-
-Ces six usages ont été explicitement demandés. Le panneau conserve la distinction
-entre intention, état HA, commande publiée et mesure. Il ne gère aucun planning.
-
-| Présentation | Source, traitement et limite |
-| --- | --- |
-| Reçu | Choix explicite du panneau ; retour du service climate ; concordance `temperature` ou `preset_mode` de l’état HA ; prochaine `live.power.applied_percent` postérieure à la confirmation ; première `live.temperature.indoor` évoluant dans le sens de la cible par rapport au départ. Un retour incertain n’est pas un échec physique prouvé. Le déplacement mesuré n’établit aucune causalité. |
-| Qui a la main ? | `specific_states.messages`, `hvac_mode_reason`, `hvac_off_reason` seulement si off/sleep, et `specific_states.inhibition.inhibited`. Libellés issus des motifs VTherm, code inconnu conservé. `requested_state.target_temperature` distingue demande conservée et cible retenue. Aucun auteur humain ou scheduler déduit. |
-| Conseil | Aperçu explicite seulement. Commande appliquée exactement à 100 % en heat et cible candidate supérieure : monter la consigne n’augmente pas la commande instantanée. Aucune inférence de puissance réelle ou d’économie. Arrêt, verrouillage, priorités publiées et remplacement d’un preset restent distincts. |
-| Souvenir | Nom personnel, mesure, cible brute, preset, extérieur et unité du moment. Aucun indice de confort humain calculé. Préparer reprend la cible en aperçu, unités compatibles et capacités courantes requises, puis Appliquer reste nécessaire. |
-| Essai | Commence sur la consigne déjà active. Cumule les prochaines publications : effectif, première/dernière date, min/max/dernière mesure, écart absolu maximal à la cible brute, extérieur min/max et publications sans température. Pas de moyenne temporelle, d’énergie ni de classement causal. Le ressenti est déclaré. |
-| Carnet Twin | Une prévision éligible par épisode climate/cible/mode/unité, figée à l’émission. Mêmes drapeaux, motif, fraîcheur et liaison temporelle que l’ETA ; aucun épisode créé depuis l’instantané initial ou Recorder. Le résultat est la première publication fiable `already_reached` avec ETA zéro, pas l’expiration du délai prévu. |
-
-Les interruptions supérieures à 10 min, pertes de données, changements de cible,
-mode, unité ou liaison et redémarrages interrompent les essais/prévisions en
-cours. Une perte de fiabilité ou un ETA devenu inexploitable interrompt aussi
-la prévision. Une interruption n’est ni une réussite ni un délai d’atteinte.
-La granularité des publications borne la précision de datation ; la différence
-au meilleur cas n’est pas un score de précision du PI réel. Après exclusion,
-un nouvel épisode de cible est requis pour une nouvelle prévision.
-
-`observations.py` porte les calculs descriptifs purs ; `observatory.py` lit les
-états HA avec liaison climate explicite et unique, écoute leurs changements et
-utilise le Store natif. L’intervalle minute expire les données, sans sonder les
-appareils. `services/observatory.ts` est la seule capacité frontend de métadonnées,
-via `hass.callWS`, avec délai borné et rejet des réponses obsolètes. API admin,
-actions fermées ; aucune commande backend, entité ou service ajouté.
-
-Conservation par pièce : 1 200 points récents / 48 h, 50 reçus, 50 essais et
-100 prévisions / 30 jours, 30 souvenirs jusqu’à suppression ; maximum 32 pièces.
-Les essais cumulent leurs statistiques sans stocker toutes leurs mesures.
-L’utilisateur peut supprimer chaque élément ou vider la pièce avec confirmation.
-Les observations sont locales et prospectives ; elles ne fusionnent pas Recorder
-et session. Aucun token ou envoi externe. Store : `.storage/smartpi_dashboard.observatory`.
-
-Cette extension applique la revue de portée précédente : contexte et perturbations
-explicites, prévision figée avant observation et exclusions conservées.
-[Bacher & Madsen (2011)](https://doi.org/10.1016/j.enbuild.2011.02.005) et
-[Guo et al. (2020, prépublication)](https://arxiv.org/abs/2001.09141) motivent
-la prudence sur les modèles thermiques et les perturbations non mesurées ; ces
-travaux ne valident pas l’ETA SmartPI, la causalité d’un essai ou l’efficacité
-humaine du panneau. Le code upstream de référence reste le SHA cité ci-dessous.
-Un véritable score prédictif exigerait un protocole hors échantillon, une
-référence, une couverture suffisante et une analyse des épisodes exclus.
-
 ## Trajet thermique (0.2.8)
 
 À la demande explicite du 11 novembre 2026, le panneau ajoute une exception
 de commande limitée à la température et au preset, via les services climate
 officiels. Toute sélection reste locale jusqu’à **Appliquer**. Aucune commande de thermostat
 n’est déclenchée par le chargement, la navigation ou la réception d’un état.
-L’observatoire 0.3 conserve séparément ses métadonnées locales.
 Les plannings, modes HVAC, coefficients, calibration et réglages SmartPI ne
 sont pas modifiés par cette interface.
 
@@ -603,13 +536,3 @@ la référence de consigne, la couverture, les exclusions et les publications pr
 | Qualité | Horodatage propre à la source, zéro conservé | 10 min, futur >60 s non vérifiable ; aucune requête réseau supplémentaire |
 | Relecture | Une publication Recorder ou session ; `history` et `live` archivés seuls | Aucune confiance ou liaison climate actuelle ; unité absente explicitement inconnue |
 | Comparaison pièces | Dernière heure de session, unité et contexte capturés à réception | Groupes °C/°F séparés ; premier instantané exclu ; manques, contexte et gaps >10 min coupent |
-| Réponse par consigne | Points prospectifs locaux : consigne climate normale confirmée, mode/unité/liaison enregistrés | Hors fenêtre on / sécurité true / délestage true ; inconnu signalé ; contexte non confirmé exclu |
-| Carnet Twin | ETA figée et première publication d’atteinte dans le Store existant | Meilleur cas et réel non équivalents ; aucun score ni horizon ou intervalle inventé |
-
-L’API admin retourne au plus1 200 points/48h avec projection fermée de champs
-non secrets. Aucun endpoint ou action supplémentaire. Les anciens points sans
-`bound` restent lisibles mais ne participent pas aux nouveaux bilans. Les ruptures
-de contexte laissent des séparateurs à température nulle, pas de fausses mesures.
-Les drapeaux optionnels viennent exclusivement des attributs climate publiés :
-`window_manager.window_state`, `safety_manager.is_safety_detected`,
-`power_manager.is_overpowering_detected`. Absence et type inattendu restent inconnus.

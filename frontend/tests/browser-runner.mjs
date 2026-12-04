@@ -174,32 +174,6 @@ try {
     c.remove();return valid;
   `);
   assert.ok(checks.chartContextLayout,'Context bars must align to plot area and follow resizing without rebuilding the chart');
-  checks.suspensionRibbon = await run(`
-    const original=v.observations,end=v.range[1];
-    const point=(offset,extra={})=>({time:end-offset,suspensions_observed_at:end-offset,temperature:19,target:20,outdoor:8,applied:40,mode:'heat',unit:'°C',climate_id:'climate.fixture',window:'off',safety:false,overpowering:false,...extra});
-    v.observations=[point(240,{window:'on',safety:true,overpowering:true}),point(180),point(120,{window:null,safety:null,overpowering:null}),point(60)];
-    await v.updateComplete;
-    const c=root.querySelector('smartpi-time-chart'),bar=c.querySelector('smartpi-suspension-ribbon');await c.updateComplete;await bar.updateComplete;
-    const rows=[...bar.shadowRoot.querySelectorAll('.row')];
-    let valid=rows.length===3&&rows.every(row=>row.querySelector('.active')&&row.querySelector('.inactive')&&row.querySelector('.unknown'))
-      &&bar.textContent===''&&bar.shadowRoot.textContent.includes('Carnet local')&&bar.shadowRoot.textContent.includes('séparés des courbes Recorder ou de session');
-    v.observations=[point(240,{window:'on',safety:true,overpowering:true,suspensions_observed_at:undefined}),point(180,{suspensions_observed_at:undefined})];
-    await v.updateComplete;await bar.updateComplete;
-    valid&&=[...bar.shadowRoot.querySelectorAll('.row')].every(row=>!row.querySelector('.active')&&!row.querySelector('.inactive')&&row.querySelector('.unknown'));
-    v.observations=original;await v.updateComplete;return valid;
-  `);
-  assert.ok(checks.suspensionRibbon,'Suspensions must distinguish observed states from unarchived periods');
-  checks.suspensionAlignment={};
-  for(const width of [1440,390,320]){
-    await send('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<500});await settle();
-    checks.suspensionAlignment[width]=await run(`const c=root.querySelector('smartpi-time-chart'),bar=c.querySelector('smartpi-suspension-ribbon');await bar.updateComplete;
-      const area=c.plot.over.getBoundingClientRect(),track=bar.shadowRoot.querySelector('.track').getBoundingClientRect();
-      bar.scrollIntoView({block:'center'});return Math.abs(area.left-track.left)<1&&Math.abs(area.right-track.right)<1&&document.documentElement.scrollWidth<=innerWidth;`);
-    assert.ok(checks.suspensionAlignment[width],'Suspension alignment '+width);
-    const shot=await send('Page.captureScreenshot',{format:'png'});
-    await writeFile(output+'/suspensions-'+width+'.png',Buffer.from(shot.data,'base64'));
-  }
-  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   checks.archivedPiReplay = await run(`
     const saved={recorder:v.recorder,recorderEntity:v.recorderEntity,preferSession:v.preferSession,range:v.range,inspection:v.inspection,replay:v.replay};
     const time=v.range[1]-60,sample={time,state:'stable',live:{},history:{temperature:{indoor:19,integral_error:12},control:{kp:.5,ki:0},power:{pi_percent:8}}};
@@ -232,21 +206,17 @@ try {
     Object.assign(v,saved);await v.updateComplete;return valid;
   `);
   assert.ok(checks.piMemoryCharts,'PI memory charts must use archived gains and integral, preserve zero and gaps, share selection and issue no new request');
-  checks.orphanRecovery = await run(`
-    const empty=document.createElement('smartpi-dashboard-panel'),calls=[];let deleted=false,services=0;
-    const id='sensor.removed_fixture',book={current:null,points:[],bookmarks:[{id:'one',label:'Souvenir conservé',created_at:100,temperature:19,target:20,preset:null,outdoor:8,unit:'°C'}],receipts:[],trials:[],forecasts:[]};
-    empty.hass={states:{},callService:async()=>{services++},callWS:async message=>{calls.push(message);if(!message.entity_id)return{orphans:deleted?[]:[{entity_id:id,bookmarks:1,trials:0,forecasts:0,receipts:0,points:0}]};if(message.action==='clear'){deleted=true;return{}}return structuredClone(book);}};
-    p.shadowRoot.append(empty);await empty.updateComplete;
-    const o=empty.shadowRoot.querySelector('smartpi-orphan-notebooks');await o.updateComplete;
-    const tick=async()=>{await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;},button=text=>[...o.shadowRoot.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
-    await o.load();await tick();let valid=empty.shadowRoot.textContent.includes('Aucun diagnostic')&&o.shadowRoot.textContent.includes(id);
-    button('Consulter').click();await tick();valid&&=o.shadowRoot.textContent.includes('Souvenir conservé');
-    button('Supprimer ce carnet').click();await tick();valid&&=!deleted&&!!button('Confirmer la suppression');
-    button('Confirmer la suppression').click();await tick();
-    valid&&=deleted&&o.shadowRoot.textContent.includes('Aucun carnet orphelin')&&services===0&&calls.filter(c=>c.action==='clear').length===1;
-    empty.remove();return valid;
+  checks.standardRecorderInspector = await run(`
+    const saved={recorder:v.recorder,recorderEntity:v.recorderEntity,preferSession:v.preferSession,range:v.range,inspection:v.inspection,block:v.block,replay:v.replay};
+    const time=v.range[1]-60;
+    v.recorder=[{time,state:'stable',live:{},history:{temperature:{indoor:19},model:{a:0,b:.001},control:{kp:0,ki:null},power:{applied_percent:0}}}];
+    v.recorderEntity=v.diagnostic.entityId;v.preferSession=false;v.range=[time-1,time+1];v.inspection={entityId:v.diagnostic.entityId,recorder:true,time};v.block='model';
+    await v.updateComplete;
+    const details=root.querySelector('#block-detail'),values=[...details.querySelectorAll('dd')].map(e=>e.textContent);
+    const valid=values[0].startsWith('0 ')&&values[1].includes('0,001')&&values[2]==='Non archivé'&&root.querySelector('.replay-bar').textContent.includes('Recorder conserve');
+    Object.assign(v,saved);await v.updateComplete;return valid;
   `);
-  assert.ok(checks.orphanRecovery,'An orphan notebook must remain readable and explicitly deletable without an active diagnostic or climate call');
+  assert.ok(checks.standardRecorderInspector);
   const touchPoint = await run(`
     const c=document.createElement('smartpi-time-chart');c.inspectable=true;c.syncKey='touch-test';
     c.range=[90,300];c.curves=[{label:'Commande',path:'power.applied_percent',unit:'%',color:'#2689ca'}];
@@ -720,24 +690,14 @@ try {
   `);
   assert.ok(checks.journeyRoomNavigation,'Selecting another room must preserve its already valid Twin publication');
   checks.journeyReconnectPending = await journey(`
-    const original=f.hass.callWS,base=f.calls.length;let valid=true;
-    for(const stage of ['metadata','service']){
-      let release,entered=false;const gate=new Promise(resolve=>release=resolve);
-      p.hass={...f.hass,callWS:async message=>{if(stage==='metadata'&&message.action==='receipt_begin'){entered=true;await gate;}return original(message);}};
-      f.setPending(stage==='service'?gate:undefined);await p.updateComplete;await j.updateComplete;
-      await j.previewTemperature(21);const operation=j.apply();
-      for(let n=0;n<20&&!(stage==='metadata'?entered:f.calls.length>base);n++)await new Promise(resolve=>setTimeout(resolve,0));
-      const parent=j.parentNode,next=j.nextSibling;j.remove();parent.insertBefore(j,next);await j.updateComplete;
-      release();await operation;await j.updateComplete;
-      valid&&=!j.sending&&!j.choice&&!r.querySelector('.apply')&&r.querySelector('[role=status]').textContent.includes('Résultat non confirmé')
-        &&f.calls.length===base+(stage==='service'?1:0);
-      await new Promise(resolve=>setTimeout(resolve,0));valid&&=f.calls.length===base+(stage==='service'?1:0);
-      f.calls.length=base;
-    }
-    f.setPending(undefined);p.hass=f.hass;await p.updateComplete;await j.updateComplete;
-    return valid;
+    const base=f.calls.length;let release;const gate=new Promise(resolve=>release=resolve);
+    f.setPending(gate);await j.previewTemperature(21);const operation=j.apply();
+    const parent=j.parentNode,next=j.nextSibling;j.remove();parent.insertBefore(j,next);await j.updateComplete;
+    release();await operation;await j.updateComplete;f.setPending(undefined);
+    const valid=!j.sending&&!j.choice&&!r.querySelector('.apply')&&r.querySelector('[role=status]').textContent.includes('Résultat non confirmé')&&f.calls.length===base+1;
+    f.calls.length=base;return valid;
   `);
-  assert.ok(checks.journeyReconnectPending,'Reconnecting a pending request must discard its preview, report uncertainty and never resend');
+  assert.ok(checks.journeyReconnectPending);
   checks.publishedExplanations = await journey(`
     const maintenance=document.createElement('smartpi-explanations'),learning=document.createElement('smartpi-explanations');
     maintenance.mode='maintenance';learning.mode='learning';
@@ -1021,102 +981,21 @@ try {
   const darkBounds=await journey(`const b=j.getBoundingClientRect();return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:b.height};`);
   const dark=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{...darkBounds,scale:1}});
   await writeFile(output+'/thermal-dark-390.png',Buffer.from(dark.data,'base64'));
-  const observatory = script => evaluate(`(async()=>{const f=thermalFixture,p=f.panel,j=p.shadowRoot.querySelector('smartpi-thermal-journey'),o=p.shadowRoot.querySelector('smartpi-observatory'),r=o.shadowRoot;${script}})()`);
-  checks.observatoryLoaded = await observatory(`await o.refresh();await o.updateComplete;return !!o.room&&!o.error&&r.textContent.includes('Reçus de chauffe');`);
-  assert.ok(checks.observatoryLoaded);
-  const initialClimateCalls = await evaluate('thermalFixture.calls.length');
-  checks.authorityAndAdvice = await observatory(`
-    f.climate.state='off';f.climate.attributes.specific_states.hvac_off_reason='hvac_off_window_detection';f.climate.attributes.requested_state={target_temperature:21};f.publish();await p.updateComplete;await j.updateComplete;
-    const authority=j.shadowRoot.querySelector('.authority').textContent.includes('Fenêtre ouverte');
-    f.climate.state='heat';delete f.climate.attributes.specific_states.hvac_off_reason;f.sensor.attributes.live.power.applied_percent=100;f.publish();await p.updateComplete;await j.updateComplete;
-    j.shadowRoot.querySelector('[aria-label="Augmenter la température"]').click();await j.updateComplete;
-    const good=authority&&j.shadowRoot.querySelector('.advice').textContent.includes('déjà à 100');
-    j.shadowRoot.querySelector('.actions button').click();delete f.climate.attributes.specific_states.hvac_off_reason;f.sensor.attributes.live.power.applied_percent=42;f.publish();await p.updateComplete;return good;
+  checks.observatoryRemoved = await journey(`
+    return !p.shadowRoot.querySelector('smartpi-observatory,smartpi-orphan-notebooks')
+      &&!customElements.get('smartpi-observatory')&&!customElements.get('smartpi-response-episodes')
+      &&f.reads.every(message=>message.type==='history/history_during_period');
+  `);
+  assert.ok(checks.observatoryRemoved);
+  checks.authorityAndAdvice = await journey(`
+    f.climate.state='off';f.climate.attributes.specific_states.hvac_off_reason='hvac_off_window_detection';${sync}
+    const authority=r.querySelector('.authority').textContent.includes('Fenêtre ouverte');
+    f.climate.state='heat';delete f.climate.attributes.specific_states.hvac_off_reason;f.sensor.attributes.live.power.applied_percent=100;${sync}
+    r.querySelector('[aria-label="Augmenter la température"]').click();await j.updateComplete;
+    const valid=authority&&r.querySelector('.advice').textContent.includes('déjà à 100');
+    r.querySelector('.actions button').click();f.sensor.attributes.live.power.applied_percent=42;${sync}return valid;
   `);
   assert.ok(checks.authorityAndAdvice);
-  checks.comfortBookmark = await observatory(`
-    r.querySelector('[data-view=bookmarks]').click();await o.updateComplete;
-    const input=r.querySelector('#bookmark-name');input.value='Lecture du soir';r.querySelector('form').requestSubmit();
-    await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    const saved=r.textContent.includes('Lecture du soir')&&o.room.bookmarks.length===1;
-    [...r.querySelectorAll('button')].find(b=>b.textContent.includes('Préparer')).click();await p.updateComplete;await j.updateComplete;
-    const preview=!!j.shadowRoot.querySelector('.preview')&&j.choice.value===20;
-    j.shadowRoot.querySelector('.actions button').click();await j.updateComplete;
-    return saved&&preview;
-  `);
-  assert.ok(checks.comfortBookmark);
-  checks.trialAndFeedback = await observatory(`
-    r.querySelector('[data-view=trials]').click();await o.updateComplete;r.querySelector('#trial-name').value='Soirée à 20';r.querySelector('form').requestSubmit();
-    await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    const started=o.room.trials.length===1&&r.textContent.includes('Soirée à 20');
-    [...r.querySelectorAll('button')].find(b=>b.textContent.includes('Terminer l’essai')).click();await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    const select=r.querySelector('select');select.value='good';select.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    return started&&o.room.trials[0].status==='finished'&&o.room.trials[0].feedback==='good';
-  `);
-  assert.ok(checks.trialAndFeedback);
-  checks.trialComparison = await observatory(`
-    const book=f.getBook(f.sensor.entity_id),first=book.trials[0];Object.assign(first.summary,{publications:12,minimum:19.5,maximum:20.1,last:20,max_abs_error:.5});
-    book.trials.push({...structuredClone(first),id:'comparison-trial',label:'Autre soirée',target:19.5,outdoor:3,feedback:'cold'});
-    await o.refresh();await o.updateComplete;[...r.querySelectorAll('.compare input')].forEach(box=>box.click());await o.updateComplete;
-    return !!r.querySelector('table')&&r.querySelector('.comparison').textContent.includes('Conditions et durées peuvent différer');
-  `);
-  assert.ok(checks.trialComparison);
-  checks.forecastNotebook = await observatory(`
-    f.getBook(f.sensor.entity_id).forecasts=[{id:'forecast-ok',started_at:Date.now()/1000-2400,target:20,temperature:19.2,outdoor:8,unit:'°C',eta_s:1800,status:'reached',observed_s:2400,observed_at:Date.now()/1000},{id:'forecast-gap',started_at:Date.now()/1000-1000,target:21,temperature:19,unit:'°C',eta_s:3000,status:'excluded',reason:'Interruption de données supérieure à 10 min'}];
-    await o.refresh();r.querySelector('[data-view=forecasts]').click();await o.updateComplete;
-    return r.textContent.includes('30 min')&&r.textContent.includes('40 min')&&r.textContent.includes('Interruption de données')&&r.querySelector('.counts').textContent.includes('1 atteinte');
-  `);
-  assert.ok(checks.forecastNotebook);
-  for (const [width,height] of [[1440,1000],[390,844],[320,800]]) {
-    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
-    for (const tab of ['receipts','bookmarks','trials','forecasts']) {
-      await observatory(`r.querySelector('[data-view=${tab}]').click();await o.updateComplete;`);
-      await settle();
-      const bounds=await observatory(`o.scrollIntoView({block:'start'});const b=o.getBoundingClientRect();return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:Math.min(b.height,1600)};`);
-      const capture=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{...bounds,scale:1}});
-      await writeFile(output+`/observatory-${tab}-${width}.png`,Buffer.from(capture.data,'base64'));
-      assert.ok(await observatory(`return document.documentElement.scrollWidth<=innerWidth;`),'Observatory overflow '+tab+' '+width);
-    }
-  }
-  checks.observatoryRefusal = await observatory(`f.setMetadataReject(true);await o.refresh();await o.updateComplete;const refused=r.textContent.includes('Stockage local refusé');f.setMetadataReject(false);await o.refresh();await o.updateComplete;return refused&&!o.error;`);
-  assert.ok(checks.observatoryRefusal);
-  checks.observatoryDelete = await observatory(`
-    r.querySelector('[data-view=bookmarks]').click();await o.updateComplete;
-    [...r.querySelectorAll('.entries button')].find(b=>b.textContent.trim()==='Supprimer').click();await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    const removed=o.room.bookmarks.length===0;r.querySelector('.storage').open=true;
-    [...r.querySelectorAll('.storage button')].find(b=>b.textContent.includes('Effacer les données')).click();await o.updateComplete;
-    const armed=!![...r.querySelectorAll('button')].find(b=>b.textContent.includes('Confirmer l’effacement'));
-    [...r.querySelectorAll('button')].find(b=>b.textContent.includes('Confirmer l’effacement')).click();await new Promise(resolve=>setTimeout(resolve,0));await o.updateComplete;
-    return removed&&armed&&o.room.trials.length===0&&o.room.forecasts.length===0&&o.room.receipts.length===0;
-  `);
-  assert.ok(checks.observatoryDelete);
-  checks.observatoryMalformedResponse = await observatory(`
-    const book=f.getBook(f.sensor.entity_id);book.trials.push({id:'incomplete'});
-    await o.refresh();await o.updateComplete;const refused=!!o.error&&r.textContent.includes('non reconnue');
-    book.trials=[];await o.refresh();await o.updateComplete;return refused&&!o.error;
-  `);
-  assert.ok(checks.observatoryMalformedResponse);
-  checks.observatoryTextEscaping = await observatory(`
-    const label='<img src=x onerror="window.smartpiXss=true">';
-    await o.mutate('bookmark_save',{label});r.querySelector('[data-view=bookmarks]').click();await o.updateComplete;
-    const escaped=r.textContent.includes(label)&&!r.querySelector('img')&&!window.smartpiXss;
-    await o.mutate('bookmark_delete',{id:o.room.bookmarks[0].id});return escaped;
-  `);
-  assert.ok(checks.observatoryTextEscaping);
-  checks.observatoryReconnectDuringSave = await observatory(`
-    const original=f.hass.callWS;let release;const gate=new Promise(resolve=>release=resolve);
-    p.hass={...f.hass,callWS:async msg=>{if(msg.action==='bookmark_save')await gate;return original(msg)}};
-    await p.updateComplete;await o.updateComplete;
-    const saving=o.mutate('bookmark_save',{label:'Retour au panneau'});await o.updateComplete;
-    const parent=o.parentNode,next=o.nextSibling;o.remove();parent.insertBefore(o,next);await o.updateComplete;
-    release();await saving;await o.refresh();await o.updateComplete;
-    const recovered=!o.saving&&!o.loading&&o.room.bookmarks.some(b=>b.label==='Retour au panneau');
-    p.hass=f.hass;await p.updateComplete;await o.updateComplete;
-    await o.mutate('bookmark_delete',{id:o.room.bookmarks.find(b=>b.label==='Retour au panneau').id});
-    return recovered;
-  `);
-  assert.ok(checks.observatoryReconnectDuringSave);
-  assert.equal(await evaluate('thermalFixture.calls.length'),initialClimateCalls,'Observatory metadata and bookmark previews must not issue climate commands');
   checks.journeyLocked = await journey(`f.climate.attributes.specific_states.is_locked=true;${sync}return !r.querySelector('input')&&[...r.querySelectorAll('button')].every(b=>b.disabled);`);
   assert.ok(checks.journeyLocked);
   checks.journeyMissing = await journey(`f.sensor.state='unavailable';${sync}return !r.querySelector('.eta')&&!r.querySelector('input')&&r.querySelector('.measured').textContent.includes('—')&&document.documentElement.scrollWidth<=innerWidth;`);
@@ -1149,16 +1028,15 @@ try {
 
   checks.evidenceViews = await evaluate(`(async()=>{
     const wrap=document.createElement('div');wrap.id='evidence-scene';wrap.style.cssText='padding:20px;max-width:1220px;margin:auto;color:var(--primary-text-color);background:var(--card-background-color)';
-    const c=document.createElement('smartpi-room-comparison'),e=document.createElement('smartpi-response-episodes');
+    const c=document.createElement('smartpi-room-comparison');
     const end=Date.now()/1000;
     const samples=(unit,offset)=>Array.from({length:40},(_,i)=>({time:end-3600+i*90,state:'stable',unit,context:unit,live:{},history:{temperature:{indoor:19+offset+Math.sin(i/5)*.4},setpoint:{filtered_setpoint:20},power:{applied_percent:i===20?null:10+i}}}));
     c.rooms=[{id:'a',name:'Cuisine — démonstration',unit:'°C',samples:samples('°C',0)},{id:'b',name:'Salon — démonstration',unit:'°C',samples:samples('°C',.3)},{id:'c',name:'Pièce en Fahrenheit',unit:'°F',samples:samples('°F',0)}];c.end=end;
-    e.points=Array.from({length:30},(_,i)=>({time:end-1800+i*60,temperature:18+i*.1,target:i<20?20:21,outdoor:8,applied:40,mode:'heat',unit:'°C',climate_id:'climate.demo',bound:true,window:'off',safety:false,overpowering:false}));
-    wrap.append(c,e);document.body.prepend(wrap);await c.updateComplete;await e.updateComplete;
+    wrap.append(c);document.body.prepend(wrap);await c.updateComplete;
     c.shadowRoot.querySelector('details').open=true;
-    const groups=c.shadowRoot.querySelectorAll('.rooms'),rows=e.shadowRoot.querySelectorAll('li');
-    const ok=groups.length===2&&c.shadowRoot.querySelectorAll('svg').length===3&&rows.length===2&&e.shadowRoot.textContent.includes('première observation');
-    window.evidenceScene={wrap,c,e};return ok;
+    const groups=c.shadowRoot.querySelectorAll('.rooms');
+    const ok=groups.length===2&&c.shadowRoot.querySelectorAll('svg').length===3;
+    window.evidenceScene={wrap,c};return ok;
   })()`);
   assert.ok(checks.evidenceViews);
   for(const theme of ['light','dark']){
@@ -1172,9 +1050,84 @@ try {
     }
   }
   await evaluate('evidenceScene.wrap.remove();delete window.evidenceScene;');
-  checks.forecastScientificScope = await journey(`const o=p.shadowRoot.querySelector('smartpi-observatory');o.tab='forecasts';await o.updateComplete;
-    return o.shadowRoot.textContent.includes('aucun score de précision')&&o.shadowRoot.textContent.includes('horizon n’est pas publié');`);
-  assert.ok(checks.forecastScientificScope);
+  await send("Page.navigate", {url: "http://127.0.0.1:8765/frontend/tests/visual-browser.html"});
+  await waitLoaded();
+  await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: "light"}]});
+  await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+  await run(`
+    const state = fixture.hass.states['sensor.atelier'];
+    const now = Date.now() / 1000;
+    const legacy = {lu: now - 120, s: 'Stable', a: {schema_version: 2, history: state.attributes.history}};
+    const history = {
+      temperature: {indoor: 19.25, setpoint: 21, anticipated: 19.75},
+      power: {command_percent: 8, applied_percent: 8, p_percent: 5, i_percent: 0, pi_percent: 5, ff_percent: 3},
+      control: {phase: 'Learning', kp: 0.1, ki: 0.005},
+      model: {a: 0.012, b: 0.00042, dead_time_s: 20, response_time_constant_s: 90},
+    };
+    const v1 = {lu: now - 60, s: 'Learning', a: {schema_version: 2, history}};
+    const live = {...history,
+      control: {...history.control, mode: 'smartpi'},
+      learning: {start: {mode: 'direct', pulse: 'full power', pulses_done: 0}},
+      calibration: {state: 'idle'},
+      analysis: {control: {anticipation_horizon_s: 65, deadband_integral_percent: 25}},
+    };
+    fixture.language = language => ({...fixture.hass, locale: {language}, states: {
+      ...fixture.hass.states, [state.entity_id]: {...state, last_updated: new Date().toISOString(),
+        attributes: {...state.attributes, live, history}},
+    }, callWS: async message => {
+      if (message.type !== 'history/history_during_period') throw Error('Unexpected request');
+      if (window.historyMode === 'malformed') return null;
+      const rows = [legacy, v1].filter(row => row.lu >= Date.parse(message.start_time) / 1000
+        && row.lu <= Date.parse(message.end_time) / 1000);
+      return {[state.entity_id]: rows};
+    }});
+    p.hass = fixture.language('en-US');
+    await p.updateComplete; await v.updateComplete; await v.load(); await v.updateComplete;
+  `);
+  checks.v1EnglishMixedRecorder = await run(`
+    const c = root.querySelector('smartpi-time-chart');
+    await c.updateComplete;
+    const legend = c.shadowRoot.querySelector('.publication-values').textContent;
+    const series = c.shadowRoot.querySelectorAll('.series-controls button');
+    series[0].click(); await c.updateComplete;
+    return {
+      mixed: c.curves.some(curve => curve.label === 'Filtered setpoint') && c.curves.some(curve => curve.label === 'Setpoint'),
+      anticipated: c.curves.some(curve => curve.label === 'Anticipated temperature'),
+      legend: legend.includes('19.25'),
+      hidden: series[0].getAttribute('aria-pressed') === 'false',
+      noTwin: !p.shadowRoot.querySelector('smartpi-thermal-journey').shadowRoot.querySelector('.twin-signal'),
+      mobile: document.documentElement.scrollWidth <= innerWidth,
+    };
+  `);
+  assert.ok(Object.values(checks.v1EnglishMixedRecorder).every(Boolean), JSON.stringify(checks.v1EnglishMixedRecorder));
+  const english = await send("Page.captureScreenshot", {format: "png"});
+  await writeFile(output + "/v1-english-390.png", Buffer.from(english.data, "base64"));
+
+  checks.v1FrenchLocaleAndVisibility = await run(`
+    p.hass = fixture.language('fr-FR');
+    await p.updateComplete; await v.updateComplete;
+    const c = root.querySelector('smartpi-time-chart'); await c.updateComplete;
+    return c.shadowRoot.querySelector('.series-controls button').getAttribute('aria-pressed') === 'false'
+      && c.shadowRoot.querySelector('.publication-values').textContent.includes('19,25')
+      && c.heading === 'Températures et consigne';
+  `);
+  assert.ok(checks.v1FrenchLocaleAndVisibility);
+  checks.englishDirectAndRecorderError = await run(`
+    p.hass = fixture.language('en-US');
+    await p.updateComplete;
+    v.tab = 'regulation'; v.expert = true;
+    await v.updateComplete;
+    const diagram = root.querySelector('smartpi-control-diagram'); await diagram.updateComplete;
+    const chain = root.querySelector('smartpi-command-chain'); await chain.updateComplete;
+    const direct = /learning pulse/i.test(diagram.shadowRoot.querySelector('.route-badge').textContent)
+      && [...diagram.shadowRoot.querySelectorAll('svg .inactive')].some(block => block.getAttribute('aria-label').includes('Bypassed'))
+      && !chain.shadowRoot.textContent.includes('FF3');
+    window.historyMode = 'malformed';
+    await v.load(); await v.updateComplete;
+    return direct && root.textContent.includes('Recorder response format not recognised.')
+      && document.documentElement.scrollWidth <= innerWidth && fixture.counts.writes === 0;
+  `);
+  assert.ok(checks.englishDirectAndRecorderError);
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(
     output + "/checks.json",

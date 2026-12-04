@@ -212,3 +212,13 @@ test('Twin gates predictions separately from ETA and never uses the equilibrium 
  t.twin_T_pred=null;assert.equal(f.model().twinPresentation(false,false,now).predicted,null);
  t.twin_T_pred=0;assert.equal(f.model().twinPresentation(false,false,now).predicted,0);
 });
+
+
+test('climate apply has no notebook dependency and refuses an obsolete caller before dispatch',async()=>{
+ const f=fixture(),d=discover(f.hass)[0],context=f.model().context;
+ let websocketCalls=0;f.hass.callWS=async()=>{websocketCalls++;throw Error('Unexpected metadata request')};
+ await assert.rejects(applyClimateChoice(f.hass,d,{kind:'temperature',value:21},context,()=>false),/changé/);
+ assert.equal(f.calls.length,0);
+ await applyClimateChoice(f.hass,d,{kind:'temperature',value:21},context);
+ assert.equal(f.calls.length,1);assert.equal(websocketCalls,0);
+});

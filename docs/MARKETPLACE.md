@@ -23,8 +23,8 @@ PR de catalogue n’est créée par cette publication.
 - Une seule intégration, manifeste complet, catégorie thermostat/chauffage.
 - Version minimale Home Assistant **2026.11.0** dans `hacs.json`.
 - README, licence MIT, notices frontend et icônes locales inclus.
-- Traductions d’installation françaises et anglaises ; panneau en français.
-- Store natif de l’observatoire hors du composant, préservé à la mise à jour.
+- Traductions d’installation françaises et anglaises. La version en développement propose également le panneau en français et en anglais selon le profil Home Assistant.
+- La version en développement a retiré l’observatoire et son API.
 - Workflow de validation du dépôt pour la catégorie integration et hassfest,
   sans contrôle ignoré. Les résultats exacts se consultent sur le commit publié.
 - Typage/build reproductible, 73 tests Node, 46 Python avec HA2026.11.0 sans skip,

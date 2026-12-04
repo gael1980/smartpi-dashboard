@@ -1,5 +1,7 @@
 import {
   at,
+  setpointPath,
+  isSmartPIV1,
   num,
   record,
   reliableValue,
@@ -7,10 +9,13 @@ import {
   type Rec,
   type SmartPIDiagnostic,
 } from "../adapter";
+import {tr, N_, locale} from "../i18n";
 
 export const HISTORY_PATHS = [
   "temperature.indoor",
   "setpoint.filtered_setpoint",
+  "temperature.setpoint",
+  "temperature.anticipated",
   "power.applied_percent",
   "power.command_percent",
   "power.pi_percent",
@@ -43,9 +48,11 @@ export function timestamp(value: unknown): number | null {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms / 1000 : null;
 }
+export class RecorderFormatError extends Error {}
+
 export function decodeRows(rows: unknown): Sample[] {
   if (!Array.isArray(rows))
-    throw new Error("Réponse Recorder invalide (liste attendue).");
+    throw new RecorderFormatError(N_("Réponse Recorder invalide (liste attendue)."));
   const samples: Sample[] = [];
   for (const row of rows) {
     if (!record(row)) continue;
@@ -84,21 +91,21 @@ function sampleUnit(sample: Pick<Sample, "unit">): "°C" | "°F" | null {
   return sample.unit === "°C" || sample.unit === "°F" ? sample.unit : null;
 }
 /** Only recorded metadata can label archived values; unknown stays unknown. */
-export function archivedUnit(samples: readonly Pick<Sample, "unit">[]): "°C" | "°F" | "unité source" {
+export function archivedUnit(samples: readonly Pick<Sample, "unit">[]): string {
   const units = new Set(samples.map(sampleUnit));
-  return units.size === 1 ? sampleUnit(samples[0]) ?? "unité source" : "unité source";
+  return units.size === 1 ? sampleUnit(samples[0]) ?? tr("unité source") : tr("unité source");
 }
 export function compatibleSampleUnits(samples: readonly Pick<Sample, "unit">[]): boolean {
   return new Set(samples.map(sampleUnit)).size <= 1;
 }
 /** Missing historical context may match missing context, never an explicit one. */
 export function sameSampleContext(a: Sample, b: Sample): boolean {
-  return sampleUnit(a) === sampleUnit(b) && (a.context ?? null) === (b.context ?? null);
+  return sampleUnit(a) === sampleUnit(b) && isSmartPIV1(a) === isSmartPIV1(b) && (a.context ?? null) === (b.context ?? null);
 }
 export function valueAt(s: Sample, path: string): number | null {
   if (path === "error") {
     const temp = num(at(s.history, "temperature.indoor")),
-      target = num(at(s.history, "setpoint.filtered_setpoint"));
+      target = num(at(s.history, setpointPath(s)));
     return temp === null || target === null ? null : num(target - temp);
   }
   if (path.startsWith("live."))
@@ -147,32 +154,36 @@ export function observedEvents(samples: Sample[]): DiagnosticEvent[] {
   for (let i = 1; i < samples.length; i++) {
     const a = samples[i - 1],
       b = samples[i];
-    const from = num(at(a.history, "setpoint.filtered_setpoint")),
-      to = num(at(b.history, "setpoint.filtered_setpoint"));
+    const from = num(at(a.history, setpointPath(a))),
+      to = num(at(b.history, setpointPath(b)));
     if (sameSampleContext(a, b) && from !== null && to !== null && from !== to)
       events.push({
         time: b.time,
-        label: `Consigne filtrée ${from} → ${to} ${archivedUnit([a,b])}`,
+        label: tr(isSmartPIV1(b) ? N_("Consigne {0} → {1} {2}") : N_("Consigne filtrée {0} → {1} {2}"), from.toLocaleString(locale()), to.toLocaleString(locale()), archivedUnit([a,b])),
         provenance:
-          "Variation observée entre publications ; ce n’est pas nécessairement une modification utilisateur.",
+          tr("Variation observée entre publications ; ce n’est pas nécessairement une modification utilisateur."),
       });
     if (a.state !== b.state)
       events.push({
         time: b.time,
-        label: `Phase / état : ${a.state} → ${b.state}`,
+        label: tr("Phase / état : {0} → {1}", a.state, b.state),
         provenance:
-          "Transition observée entre deux états du capteur ; instant exact interne non disponible.",
+          tr("Transition observée entre deux états du capteur ; instant exact interne non disponible."),
       });
+    if (isSmartPIV1(a) !== isSmartPIV1(b)) continue;
+    const v1 = isSmartPIV1(b);
     for (const [path, label] of [
-      ["control.saturation_state", "Saturation"],
-      ["feedforward.ff3_status", "FF3"],
-      ["control.in_deadtime_window", "Temps mort"],
-      ["learning.last_reason", "Apprentissage"],
-      ["governance.thermal_update_reason", "Gouvernance"],
-      ["autocalib.state", "Autocalibration"],
+      ["control.saturation_state", tr("Saturation")],
+      ...(v1 ? [["learning.block_reason", tr("Motif de pause")], ["calibration.state", tr("Calibration")]] : [["feedforward.ff3_status", "FF3"], ["autocalib.state", tr("Autocalibration")]]),
+      ["control.in_deadtime_window", tr("Temps mort")],
+      ["learning.last_reason", tr("Apprentissage")],
+      ["governance.thermal_update_reason", tr("Gouvernance")],
     ]) {
-      const prev = at(a.live, path),
-        next = at(b.live, path);
+      const publicationValue = (sample: Sample) => {
+        const archived = at(sample.history, path);
+        return archived === undefined ? at(sample.live, path) : archived;
+      };
+      const prev = publicationValue(a), next = publicationValue(b);
       if (
         prev !== undefined &&
         prev !== null &&
@@ -183,7 +194,7 @@ export function observedEvents(samples: Sample[]): DiagnosticEvent[] {
         events.push({
           time: b.time,
           label: `${label} : ${String(next)}`,
-          provenance: `Comparaison des publications live enregistrées ou de session : ${path}.`,
+          provenance: tr("Comparaison des champs publiés dans cette source : {0}.", path),
         });
     }
   }
@@ -276,14 +287,14 @@ export function learningMarks(samples: readonly Sample[]): LearningMark[] {
       const before = count(previous, key), after = count(current, key);
       const value = valueAt(current, `model.${key}`);
       const unit = kind === "A" ? `${archivedUnit([current])}/min/u` : "min⁻¹";
-      const published = value === null ? "valeur indisponible" : `${value} ${unit}`;
+      const published = value === null ? tr("valeur indisponible") : `${value} ${unit}`;
       if (before !== null && after !== null && after > before)
-        marks.push({ ...point, kind, label: `${kind} · +${after - before} accepté(s) entre ${new Date(previous.time * 1000).toLocaleString()} et cette publication · ${published}` });
+        marks.push({ ...point, kind, label: tr("{0} · +{1} accepté(s) entre {2} et cette publication · {3}", kind, after - before, new Date(previous.time * 1000).toLocaleString(locale()), published) });
       const oldSamples = num(at(previous.live, `learning.emea_samples_${key}`));
       const newSamples = num(at(current.live, `learning.emea_samples_${key}`));
       if (!(before !== null && after !== null && after > before)
           && oldSamples !== null && newSamples !== null && oldSamples >= 0 && newSamples > oldSamples)
-        marks.push({ ...point, kind, label: `${kind} · +${newSamples - oldSamples} mesure(s) collectée(s) entre ${new Date(previous.time * 1000).toLocaleString()} et cette publication · ${published}` });
+        marks.push({ ...point, kind, label: tr("{0} · +{1} mesure(s) collectée(s) entre {2} et cette publication · {3}", kind, newSamples - oldSamples, new Date(previous.time * 1000).toLocaleString(locale()), published) });
     }
     for (const [direction, kind] of [["heat", "Chauffe"], ["cool", "Refroidissement"]] as const) {
       const estimate = (sample: Sample) => num(reliableValue(
@@ -295,8 +306,8 @@ export function learningMarks(samples: readonly Sample[]): LearningMark[] {
       const detected = typeof previousOutcome === "string" && previousOutcome !== "detected"
         && at(current.live, path) === "detected";
       if (detected || (value !== null && value >= 0 && value !== estimate(previous))) {
-        const duration = value !== null && value >= 0 ? `médiane ${value} s` : "médiane indisponible";
-        marks.push({ ...point, kind, label: `${kind} · ${detected ? "détection observée · " : ""}${duration}` });
+        const duration = value !== null && value >= 0 ? tr("médiane {0} s", value) : tr("médiane indisponible");
+        marks.push({ ...point, kind, label: `${tr(kind === "Chauffe" ? N_("Chauffe") : N_("Refroidissement"))} · ${detected ? tr("détection observée · ") : ""}${duration}` });
       }
     }
   }

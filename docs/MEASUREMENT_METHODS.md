@@ -31,21 +31,6 @@ session conserve dorénavant l’unité observée et le contexte de liaison/mode
 unité enregistrée, les valeurs sont libellées « unité source » ; l’unité actuelle
 n’est pas appliquée rétrospectivement. Aucune conversion historique n’est devinée.
 
-## Suspensions sous les températures
-
-Trois pistes décrivent les suspensions observées : fenêtre, sécurité, délestage.
-Elles proviennent du carnet local, pas du Recorder des diagnostics. Le même axe
-de temps permet de les rapprocher visuellement sans fusionner les sources.
-Les états `safety_state` et `overpowering_state` publiés par VTherm sont décodés ;
-la fenêtre tient compte de la détection automatique et du bypass publié.
-
-Le champ `suspensions_observed_at` date l’observation de ces états. Les anciens
-points dépourvus de ce champ restent inconnus. Une couleur pleine indique actif,
-un fond neutre inactif, des hachures inconnu/non archivé. Aucun segment n’est
-prolongé après la dernière observation ni entre deux observations séparées de
-plus de 10 minutes ou de liaisons différentes. La table énumère les plages actives.
-Cette proximité graphique ne démontre pas la cause d’une baisse de température.
-
 ## Comparaison des pièces
 
 Fenêtre commune : dernière heure de **session**. Pour chaque groupe d’unité
@@ -61,60 +46,6 @@ un état indisponible, une paire manquante/invalide, un changement de contexte o
 une interruption > 10 minutes coupe les segments. Jusqu’à 600 derniers points
 par segment sont dessinés ; les tables montrent au plus 60 dernières publications.
 Les segments relient des publications, sans affirmer une mesure intermédiaire.
-
-## Bilans par épisode
-
-Source : points prospectifs du carnet local, conservés même panneau fermé,
-maximum 1 200 points / 48 h par pièce. L’API admin existante retourne uniquement
-une projection fermée de ces points, sans nouvelle action ni service.
-
-Un segment partage liaison climate, mode heat/cool, unité et consigne normale.
-Sa consigne doit être confirmée par une publication diagnostique au moins aussi
-récente que l’état climate (`bound`). Une publication absente/invalide, un contexte
-non confirmé, une fenêtre explicitement ouverte, une sécurité ou un délestage
-explicitement actifs exclut le point et sépare les segments. Les changements de
-contexte et indisponibilités observés laissent des séparateurs sans température,
-y compris si aucune nouvelle mesure n’a été publiée pendant le changement.
-L’absence d’un drapeau n’est pas une preuve d’absence de suspension : un avertissement
-signale les contextes partiellement non archivés.
-
-Le début est la première observation disponible, pas nécessairement l’instant du
-changement. Les anciens points sans confirmation de contexte sont exclus.
-La tolérance de lecture choisie (exacte, ±0,2 ou ±0,5 dans l’unité de l’épisode)
-n’est ni une bande morte SmartPI ni une norme de confort.
-
-- Première présence dans la tolérance : délai jusqu’à la première **publication**
-  telle que `abs(température − consigne) <= tolérance`. Aucun instant de
-  franchissement entre publications n’est interpolé ; zéro est possible.
-- Dépassement : maximum de `max(0, signe(consigne − mesure initiale) *
-  (mesure − consigne))` parmi les publications retenues. Si le départ est
-  exactement à la cible, aucun sens de trajet initial n’est défini et le
-  dépassement est zéro selon cette définition, sans conclusion sur la régulation.
-- Plage mesurée : extrema des mesures retenues ; aucun extrema intermédiaire
-  n’est reconstruit.
-- Durée encadrée : somme des intervalles entre publications consécutives retenues
-  du segment (maximum 10 minutes par intervalle), pas une durée prouvée de confort
-  continu. Le nombre de publications est affiché séparément.
-
-Les 20 derniers segments sont présentés avec leur motif de fin. Aucun temps de
-stabilisation, gain énergétique ou effet causal d’un réglage n’en est déduit.
-
-## Carnet Twin
-
-L’ETA est figée à son émission, avec cible, unité, température et conditions
-publiées déjà conservées par l’observatoire. Le graphique place le meilleur cas
-annoncé et la première publication confirmant l’atteinte sur une échelle propre
-à chaque épisode. Les épisodes interrompus restent visibles ; ils ne sont pas
-des réussites. Le délai observé n’est pas corrigé de la cadence de publication.
-
-L’ETA sous commande maximale et le trajet réel du PI ne sont pas des scénarios
-équivalents. Aucun score de précision ne les compare. Les sorties instantanées
-`twin_T_hat`/`twin_T_pred` ne permettent pas de constituer rétroactivement une
-prévision à horizon fixe. Leur horizon cible n’étant pas publié dans le contrat
-utilisé, cette évaluation est explicitement non disponible. Aucun intervalle de
-confiance n’est fabriqué à partir d’un drapeau de fiabilité. Une future évaluation
-exigerait prévisions figées, horizon/scénario comparables, population éligible et
-exclusions définies avant observation des résultats.
 
 ## Fondements et limites
 

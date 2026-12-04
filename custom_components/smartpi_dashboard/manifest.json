@@ -11,8 +11,7 @@
   "dependencies": [
     "frontend",
     "http",
-    "panel_custom",
-    "websocket_api"
+    "panel_custom"
   ],
   "documentation": "https://github.com/gael1980/smartpi-dashboard",
   "integration_type": "service",

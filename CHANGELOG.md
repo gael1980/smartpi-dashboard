@@ -1,5 +1,18 @@
 # Changelog
 
+## Non publié — compatibilité SmartPI 1.0 et interface bilingue
+
+- Lecture des diagnostics SmartPI 1.0 et des versions antérieures de schéma 2, y compris dans une fenêtre Recorder couvrant la migration.
+- Consigne publiée, température anticipée, termes P/I, modèle de réponse, impulsions, chauffage à eau et modèle de pièce 1.0. Les vues de trajectoire, FF2/FF3, Twin et ancienne calibration restent réservées aux diagnostics antérieurs.
+- Interface française et anglaise selon le profil Home Assistant, à partir de la contribution de Carlo Gariboldi (PR nº 3). Les axes de graphiques suivent la langue du profil et les courbes conservent leur visibilité lors d’un changement de langue.
+
+### Simplification locale
+
+- Suppression de l’observatoire personnel, souvenirs/favoris, essais, reçus et carnet Twin, de leurs historiques, bilans et barres de suspension ; retrait de l’API de métadonnées et de la collecte/du Store backend.
+- Conservation des diagnostics et de leurs séries Recorder, de la session bornée et du réglage explicite de température/preset.
+- Projection historique commune pour l’inspecteur et le schéma ; explication des champs non archivés par Recorder. Aucune valeur passée substituée à une valeur actuelle absente.
+- Aucun effacement du fichier historique existant sur HA ; développement local sans déploiement.
+
 ## 0.5.0 — 2026-11-15 — Fiabilité et explications SmartPI
 
 - Durcissement reproductible de la fusion d’options uPlot pour empêcher les
