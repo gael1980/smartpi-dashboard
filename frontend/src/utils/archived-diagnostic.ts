@@ -33,10 +33,11 @@ export function archivedDiagnostic(diagnostic: SmartPIDiagnostic, sample: Sample
   if (available) {
     for (const [section, keys] of Object.entries(numericFields)) {
       const current = live[section];
-      live[section] = {
-        ...(record(current) ? current : {}),
-        ...Object.fromEntries(keys.map(key => [key, num(recorded(section, key))])),
-      };
+      const fields = keys.flatMap(key => {
+        const value = recorded(section, key);
+        return value === undefined ? [] : [[key, num(value)]];
+      });
+      if (fields.length) live[section] = {...(record(current) ? current : {}), ...Object.fromEntries(fields)};
     }
     if (isSmartPIV1(sample)) {
       for (const [section, keys] of Object.entries(v1Fields)) {

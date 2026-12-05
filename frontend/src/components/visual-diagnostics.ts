@@ -3,9 +3,11 @@ import { customElement, property, state } from "lit/decorators.js";
 import {
   display,
   at,
+  hasDiagnosticValue,
   setpointPath,
   isSmartPIV1,
   reliableValue,
+  record,
   type HassLike,
   type SmartPIDiagnostic,
 } from "../adapter";
@@ -306,9 +308,13 @@ export class VisualDiagnostics extends LitElement {
     const time = sample ? new Date(sample.time * 1000) : d.lastUpdated ? new Date(d.lastUpdated) : null;
     const format = (value: unknown, unit = "", digits = 2) =>
       value == null && sample && snapshot.available ? tr("Non archivé") : display(value, unit.replace("°C",sample ? sample.unit ?? tr("unité source") : d.temperatureUnit ?? tr("unité source")), digits);
+    const row = (label: string, value: unknown, unit = "", digits = 2, required = false) =>
+      required || hasDiagnosticValue(value) ? html`<dt>${label}</dt><dd>${format(value, unit, digits)}</dd>` : nothing;
+    const published = (label: string, path: string, unit = "", digits = 2, required = false) =>
+      row(label, at(snapshot.live, path), unit, digits, required);
     const fields = [
       [tr("Température intérieure mesurée"), "temperature.indoor", " °C"],
-      [v1 ? tr("Consigne") : tr("Consigne filtrée"), setpointPath(snapshot), " °C"],
+      [view.setpointTitle, setpointPath(snapshot), " °C"],
       ...(v1 ? [[tr("Température anticipée"), "temperature.anticipated", " °C"]] : []),
       [tr("Commande demandée"), "power.command_percent", " %"],
       [tr("Commande appliquée"), "power.applied_percent", " %"],
@@ -320,7 +326,7 @@ export class VisualDiagnostics extends LitElement {
     const path = route === "direct"
       ? [tr("Consigne et mesure"), view.directMode, tr("Commande publiée"), tr("Pièce")]
       : [tr("Consigne et mesure"), html`<span>${tr("Voies P et I")}</span> → ${blockButton("pi", "PI")}`,
-          html`+ ${blockButton("ff", tr("Anticipation"))}`, tr("Limites et temporisation"), tr("Commande publiée"), tr("Pièce")];
+          html`+ ${blockButton("ff", v1 ? tr("Feedforward") : tr("Anticipation"))}`, tr("Limites et temporisation"), tr("Commande publiée"), tr("Pièce")];
     const blockFields = {
       pi: [
         [tr("Contribution PI"), "power.pi_percent", " %"],
@@ -329,14 +335,28 @@ export class VisualDiagnostics extends LitElement {
           [tr("Terme intégral I"), "power.i_percent", " %"],
         ] as const : []),
       ],
-      ff: [[tr("Anticipation retenue"), "power.ff_percent", " %"]],
+      ff: [
+        [v1 ? tr("Feedforward de maintien") : tr("Anticipation retenue"), "power.ff_percent", " %"],
+        ...(v1 ? [
+          [tr("Consigne"), "temperature.setpoint", " °C"],
+          [tr("Température extérieure"), "temperature.outdoor", " °C"],
+        ] as const : []),
+      ],
       model: [[tr("Gain thermique estimé A"), "model.a", " °C/min/u"], [tr("Pertes estimées B"), "model.b", tr(" min⁻¹")]],
     } as const;
     const twinPath = "analysis.twin.twin_T_steady";
-    const twin = at(snapshot.live, twinPath) == null
-      ? format(undefined)
-      : format(reliableValue(snapshot.live, twinPath, "analysis.twin.twin_T_steady_reliable"), " °C");
-    const historyDiagnostic = sample ? archivedDiagnostic(d,sample) : null;
+    const twin = reliableValue(snapshot.live, twinPath, "analysis.twin.twin_T_steady_reliable");
+    const blockRows = block ? [
+      ...blockFields[block].map(([label, path, unit]) => published(label, path, unit, block === "model" ? 6 : 2)),
+      ...(block === "pi" ? [
+        published(tr("Erreur de la voie P"), "analysis.control.error_p", " °C"),
+        published(tr("Erreur brute de la voie I"), "temperature.error", " °C"),
+      ] : []),
+      block === "ff" && v1 && hasDiagnosticValue(at(snapshot.live, "analysis.feedforward.reason"))
+        ? row(tr("Motif ou contexte publié"), view.feedforwardReason) : nothing,
+      block === "ff" && !v1 ? published(tr("État FF3"), "feedforward.ff3_status") : nothing,
+      block === "model" && !v1 ? row(tr("Équilibre estimé par le Twin"), twin, " °C") : nothing,
+    ].filter(item => item !== nothing) : [];
     return html`${sample ? html`<section class="replay-bar">
       <strong>${tr("Historique")} · ${source} · ${time?.toLocaleString(locale())}</strong>
       <label>${tr("Parcourir les publications")} <input aria-label="${tr("Publication historique")}" type="range" min="0" max=${Math.max(0,this.windowData(fromRecorder?this.recorder:this.session).samples.length-1)}
@@ -344,7 +364,7 @@ export class VisualDiagnostics extends LitElement {
         @input=${(e:Event)=>{const sample=this.windowData(fromRecorder?this.recorder:this.session).samples[Number((e.target as HTMLInputElement).value)];if(sample)this.inspect(sample.time);}}></label>
       <button type="button" aria-pressed=${this.replay} @click=${()=>{this.replay=!this.replay;}}>${tr("Schéma de cette publication")}</button>
       <p>${fromRecorder ? tr("Recorder conserve les champs publiés pour l’historique. Le détail disponible dépend de la génération et de l’enregistrement du direct.") : tr("Seuls les champs de la publication sélectionnée sont affichés.")}</p>
-      ${this.replay && historyDiagnostic ? html`<smartpi-control-diagram .historical=${true} .diagnostic=${historyDiagnostic} .expert=${this.expert}></smartpi-control-diagram>`:nothing}
+      ${this.replay ? html`<smartpi-control-diagram .historical=${true} .diagnostic=${snapshot} .expert=${this.expert}></smartpi-control-diagram>`:nothing}
     </section>`:nothing}<section class="synoptic" aria-labelledby="synoptic-title">
         <h3 id="synoptic-title">${tr("Synoptique de régulation")}</h3>
         <ol class="signal-path" aria-label=${route === "unavailable" ? tr("Schéma de référence") : tr("Voie déclarée")}>
@@ -365,32 +385,25 @@ export class VisualDiagnostics extends LitElement {
         </p>
         <dl>
           <dt>${tr("État publié")}</dt><dd>${snapshot.state}</dd>
-          ${fields.map(([label, path, unit]) => html`<dt>${label}</dt>
-            <dd>${format(sample ? valueAt(sample, path) : at(d.live, path), unit)}</dd>`)}
-          ${sample ? html`<dt>${v1 ? tr("Écart à la consigne") : tr("Écart à la consigne filtrée")}</dt><dd>${format(valueAt(sample, "error"), " °C")}</dd>` : nothing}
-          ${v1 ? html`
-            <dt>${tr("Phase de régulation")}</dt><dd>${format(at(snapshot.live, "control.phase"))}</dd>
-            <dt>${tr("Étape d’apprentissage")}</dt><dd>${format(at(snapshot.live, "learning.stage"))}</dd>
-            <dt>${tr("Motif de pause")}</dt><dd>${format(at(snapshot.live, "learning.block_reason"))}</dd>
-            <dt>${tr("État de calibration")}</dt><dd>${format(at(snapshot.live, "calibration.state"))}</dd>` : nothing}
-          <dt>${tr("État de l’intégrale")}</dt><dd>${format(at(snapshot.live, "temperature.integral_mode"))}</dd>
-          <dt>${tr("Saturation déclarée")}</dt><dd>${format(at(snapshot.live, "control.saturation_state"))}</dd>
-          <dt>${tr("Limitation par temporisation")}</dt><dd>${format(at(snapshot.live, "analysis.control.forced_by_timing"))}</dd>
+          ${snapshot.available ? html`
+            ${fields.map(([label, path, unit]) => published(label, path, unit, 2, !sample && path !== "temperature.anticipated"))}
+            ${sample ? row(v1 ? tr("Écart à la consigne") : tr("Écart à la consigne filtrée"),
+              valueAt(sample, "error"), " °C") : nothing}
+            ${v1 ? html`
+              ${published(tr("Phase de régulation"), "control.phase")}
+              ${published(tr("Étape d’apprentissage"), "learning.stage")}
+              ${published(tr("Motif de pause"), "learning.block_reason")}
+              ${published(tr("État de calibration"), "calibration.state")}` : nothing}
+            ${published(tr("État de l’intégrale"), "temperature.integral_mode")}
+            ${published(tr("Saturation déclarée"), "control.saturation_state")}
+            ${published(tr("Limitation par temporisation"), "analysis.control.forced_by_timing")}
+          ` : row(tr("Diagnostics"), tr("Indisponible"))}
         </dl>
         <div id="block-detail">
           ${block ? html`<h4 id="block-title" tabindex="-1">
-              ${{ pi: tr("Détails PI"), ff: tr("Détails anticipation"), model: tr("Détails du modèle") }[block]}
+              ${{ pi: tr("Détails PI"), ff: v1 ? tr("Détails du feedforward") : tr("Détails anticipation"), model: tr("Détails du modèle") }[block]}
             </h4>
-            <dl>${blockFields[block].map(([label, path, unit]) => html`<dt>${label}</dt>
-              <dd>${format(sample ? valueAt(sample, path) : at(d.live, path), unit, block === "model" ? 6 : 2)}</dd>`)}
-              ${block === "pi" ? html`<dt>${tr("Erreur de la voie P")}</dt>
-                <dd>${format(at(snapshot.live, "analysis.control.error_p"), " °C")}</dd>
-                <dt>${tr("Erreur brute de la voie I")}</dt>
-                <dd>${format(at(snapshot.live, "temperature.error"), " °C")}</dd>` : nothing}
-              ${block === "ff" && !v1 ? html`<dt>${tr("État FF3")}</dt>
-                <dd>${format(at(snapshot.live, "feedforward.ff3_status"))}</dd>` : nothing}
-              ${block === "model" && !v1 ? html`<dt>${tr("Équilibre estimé par le Twin")}</dt><dd>${twin}</dd>` : nothing}
-            </dl>` : nothing}
+            ${blockRows.length ? html`<dl>${blockRows}</dl>` : html`<p>${tr("Aucun détail publié.")}</p>`}` : nothing}
         </div>
         <button type="button" aria-disabled=${!sample} @click=${() => { this.inspection = undefined; }}>
           ${tr("Revenir au direct")}
@@ -429,6 +442,17 @@ export class VisualDiagnostics extends LitElement {
       ? samples.find((sample) => sample.time === point.time)
       : undefined;
     const chartUnit = archivedUnit(samples);
+    const liveUnit = d.temperatureUnit ?? tr("unité source");
+    const liveMetric = (label: string, path: string, unit = "", reliability?: string, digits = 2) => {
+      const value = reliableValue(d.live, path, reliability);
+      return hasDiagnosticValue(value)
+        ? html`<div><span>${label}</span><strong>${display(value, unit.replace("°C", liveUnit), digits)}</strong></div>`
+        : nothing;
+    };
+    const responseMetrics = [
+      liveMetric(tr("Temps mort du modèle de réponse"), "model.dead_time_s", " s"),
+      liveMetric(tr("Constante de temps de l’émetteur"), "model.response_time_constant_s", " s"),
+    ];
     const chart = (heading: string, curves: Curve[], percent = false, unitSensitive = curves.some(c=>c.unit.includes("°C"))) =>
       html`<section class=${percent ? "chart command-chart" : "chart"}>
         ${unitSensitive && !compatibleSampleUnits(samples) ? html`<p role="status">${tr("Unités archivées différentes dans cette fenêtre. Réduisez la période pour comparer des valeurs de même unité.")}</p>` : nothing}
@@ -669,14 +693,15 @@ export class VisualDiagnostics extends LitElement {
                     {label:tr("Mesures A"), path:"live.learning.emea_samples_a", color:"#17638d", unit:"mesures", step:true},
                     {label:tr("Mesures B"), path:"live.learning.emea_samples_b", color:"#6f448a", unit:"mesures", step:true},
                   ]) : nothing}
-                <p>${tr("Temps morts actuels · chauffe")}
-                  ${display(reliableValue(d.live, "model.deadtime_heat_s", "model.deadtime_heat_reliable"), " s")}
-                  · ${tr("refroidissement")}
-                  ${display(reliableValue(d.live, "model.deadtime_cool_s", "model.deadtime_cool_reliable"), " s")}</p>
+                ${v1 ? html`<div class="metrics">${responseMetrics}</div>` : html`
+                <div class="metrics">
+                  ${liveMetric(tr("Temps mort en chauffe"), "model.deadtime_heat_s", " s", "model.deadtime_heat_reliable")}
+                  ${liveMetric(tr("Temps mort en refroidissement"), "model.deadtime_cool_s", " s", "model.deadtime_cool_reliable")}
+                </div>
                 <p class="foot">${tr("↑ Chauffe et ↓ Refroidissement repèrent des publications. Les durées sont des médianes. Les bornes des épisodes ne sont pas publiées.")}
                   ${samples.some((sample) => at(sample.live, "analysis.deadtime") || at(sample.live, "model.deadtime_heat_reliable") !== undefined || at(sample.live, "model.deadtime_cool_reliable") !== undefined)
                     ? tr("La couverture dépend des données présentes dans chaque publication.")
-                    : tr("Cette fenêtre ne contient pas de diagnostics historiques de temps mort.")}</p>
+                    : tr("Cette fenêtre ne contient pas de diagnostics historiques de temps mort.")}</p>`}
                 <details>
                   <summary>${tr("Détail des repères (")}${marks.length})</summary>
                   ${marks.length ? html`<ol>
@@ -691,7 +716,7 @@ export class VisualDiagnostics extends LitElement {
               </section>`
           : html`
               <div class="model-heading">
-                <h3>${tr("Modèle appris")}</h3>
+                <h3>${v1 ? tr("Modèle A/B (1R1C)") : tr("Modèle appris")}</h3>
                 <span
                   >${tr("Confiance actuelle :")}
                   ${display(at(d.live, "model.confidence"))}</span
@@ -727,96 +752,53 @@ export class VisualDiagnostics extends LitElement {
               <section class="pane"><smartpi-diagnostic-projection .samples=${samples} kind="model"
                 .source=${fromRecorder ? "Recorder" : "Session"} .contextId=${`${d.entityId}/${fromRecorder}/${this.range.join('/')}`}>
               </smartpi-diagnostic-projection></section>
+              ${v1 ? html`
               <section class="pane">
+                <h3>${tr("Modèle de réponse")}</h3>
+                <div class="metrics">
+                  ${responseMetrics}
+                  ${liveMetric(tr("Constante thermique τ"), "model.tau_min", " min", "model.tau_reliable")}
+                  ${liveMetric(tr("Source du modèle de réponse"), "model.response_source")}
+                  ${liveMetric(tr("Confiance du modèle de réponse"), "model.response_confidence")}
+                </div>
+                ${d.available && !responseMetrics.some(metric => metric !== nothing)
+                  ? html`<p>${tr("SmartPI n’a pas encore publié les délais du modèle de réponse.")}</p>` : nothing}
+              </section>
+              ${record(at(d.live, "room_model")) ? html`<section class="pane">
+                <h3>${tr("Modèle de pièce expérimental")}</h3>
+                <p>${tr("SmartPI publie ce modèle pour l’observation uniquement.")}</p>
+                <div class="metrics">
+                  ${liveMetric(tr("État"), "room_model.status")}
+                  ${liveMetric(tr("Suivi du modèle de pièce"), "room_model.tracking")}
+                </div>
+              </section>` : nothing}` : html`<section class="pane">
                 <h3>${tr("Temps morts · instantané")}</h3>
                 <div class="metrics">
-                  ${[
-                    [
-                      "Chauffe",
-                      "model.deadtime_heat_s",
-                      "model.deadtime_heat_reliable",
-                    ],
-                    [
-                      "Refroidissement",
-                      "model.deadtime_cool_s",
-                      "model.deadtime_cool_reliable",
-                    ],
-                    [tr("Constante τ"), "model.tau_min", "model.tau_reliable"],
-                  ].map(
-                    ([label, path, reliable]) =>
-                      html`<div>
-                        <span>${label}</span
-                        ><strong
-                          >${display(
-                            reliableValue(d.live, path, reliable),
-                            path === "model.tau_min" ? " min" : " s",
-                          )}</strong
-                        ><small
-                          >${tr("Fiable :")} ${display(at(d.live, reliable))}</small
-                        >
-                      </div>`,
-                  )}
+                  ${liveMetric(tr("Temps mort en chauffe"), "model.deadtime_heat_s", " s", "model.deadtime_heat_reliable")}
+                  ${liveMetric(tr("Temps mort en refroidissement"), "model.deadtime_cool_s", " s", "model.deadtime_cool_reliable")}
+                  ${liveMetric(tr("Constante τ"), "model.tau_min", " min", "model.tau_reliable")}
+                  ${liveMetric(tr("Détection :"), "analysis.deadtime.state")}
                 </div>
-                <p>
-                  ${tr("Détection :")} ${display(at(d.live, "analysis.deadtime.state"))}
-                </p>
+                ${["heat", "cool"].every(mode => at(d.live, `model.deadtime_${mode}_reliable`) === false)
+                  ? html`<p>${tr("En attente d’une mesure fiable")}</p>` : nothing}
               </section>
-              <section class="pane">
+              ${record(at(d.live, "analysis.twin")) ? html`<section class="pane">
                 <h3>${tr("Thermal Twin · instantané")}</h3>
-                <p>
-                  ${tr("Modèle fiable :")}
-                  ${display(at(d.live, "analysis.twin.twin_model_reliable"))} ·
-                  ${tr("Initialisation du Twin :")}
-                  ${display(at(d.live, "analysis.twin.twin_warming_up"))}
-                </p>
                 <div class="metrics">
-                  ${[
-                    [tr("Température estimée"), "twin_T_hat", " °C"],
-                    [tr("Température prédite"), "twin_T_pred", " °C"],
-                    [tr("Innovation"), "twin_innovation", " °C"],
-                    [tr("RMSE innovation · EMA"), "twin_rmse_30", " °C"],
-                    [
-                      tr("Perturbation estimée"),
-                      "twin_perturbation_dTdt",
-                      " °C/min",
-                    ],
-                  ].map(
-                    ([label, path, unit]) =>
-                      html`<div>
-                        <span>${label}</span
-                        ><strong
-                          >${display(
-                            reliableValue(d.live, "analysis.twin." + path),
-                            unit,
-                            4,
-                          )}</strong
-                        >
-                      </div>`,
-                  )}
+                  ${liveMetric(tr("Modèle fiable :"), "analysis.twin.twin_model_reliable")}
+                  ${liveMetric(tr("Initialisation du Twin :"), "analysis.twin.twin_warming_up")}
+                  ${liveMetric(tr("Température estimée"), "analysis.twin.twin_T_hat", " °C", undefined, 4)}
+                  ${liveMetric(tr("Température prédite"), "analysis.twin.twin_T_pred", " °C", undefined, 4)}
+                  ${liveMetric(tr("Innovation"), "analysis.twin.twin_innovation", " °C", undefined, 4)}
+                  ${liveMetric(tr("RMSE innovation · EMA"), "analysis.twin.twin_rmse_30", " °C", undefined, 4)}
+                  ${liveMetric(tr("Perturbation estimée"), "analysis.twin.twin_perturbation_dTdt", " °C/min", undefined, 4)}
+                  ${liveMetric(tr("Équilibre :"), "analysis.twin.twin_T_steady", " °C", "analysis.twin.twin_T_steady_reliable")}
+                  ${liveMetric(tr("Consigne atteignable (prédiction) :"), "analysis.twin.twin_setpoint_reachable", "", "analysis.twin.twin_T_steady_reliable")}
                 </div>
-                <p>
-                  ${tr("Équilibre :")}
-                  ${display(
-                    reliableValue(
-                      d.live,
-                      "analysis.twin.twin_T_steady",
-                      "analysis.twin.twin_T_steady_reliable",
-                    ),
-                    " °C",
-                  )}
-                  · ${tr("Consigne atteignable (prédiction) :")}
-                  ${display(
-                    reliableValue(
-                      d.live,
-                      "analysis.twin.twin_setpoint_reachable",
-                      "analysis.twin.twin_T_steady_reliable",
-                    ),
-                  )}
-                </p>
                 <p class="foot">
                   ${tr("Aucune courbe Twin : ces valeurs ne font pas partie des huit séries Recorder standard. Fiabilité déclarée ≠ exactitude physique démontrée.")}
                 </p>
-              </section>
+              </section>` : nothing}`}
             `}
       ${liveView || learning ? nothing : html`<section class="timeline">
         <h3 id="journal-title" tabindex="-1">

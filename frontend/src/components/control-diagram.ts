@@ -1,8 +1,8 @@
 import { LitElement, html, svg, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { type SmartPIDiagnostic } from "../adapter";
+import { at, num, hasDiagnosticValue, type SmartPIDiagnostic } from "../adapter";
 import { ControlPresentation, type ControlBlock } from "../utils/control";
-import {tr, locale, dateTimeFormat} from "../i18n";
+import {tr, locale, dateTimeFormat, numberFormat} from "../i18n";
 @customElement("smartpi-control-diagram")
 export class ControlDiagram extends LitElement {
   @property({ attribute: false }) diagnostic?: SmartPIDiagnostic;
@@ -11,9 +11,10 @@ export class ControlDiagram extends LitElement {
   @state() private selected?: { context: string; id: string };
   render() {
     if (!this.diagnostic) return nothing;
+    if (!this.diagnostic.available) return html`<p role="status">${tr("Diagnostic indisponible")}</p>`;
     const view = new ControlPresentation(this.diagnostic);
     const blocks = view.blocks();
-    const [setpoint, temperature, pi, ff, command, limits, applied, model] = blocks;
+    const [setpoint, temperature, pi, ff, command, limits, applied, model, outdoor] = blocks;
     const route = view.route;
     const directMode = view.directMode;
     const timing = view.timingForced;
@@ -26,7 +27,7 @@ export class ControlDiagram extends LitElement {
       ? blocks.find((block) => block.id === this.selected?.id)
       : undefined) ?? defaultBlock;
     const routeLabel = directMode ? tr("Voie directe · {0}", directMode) :
-      route === "pi" ? tr("Voie PI + anticipation") : tr("Chemin non vérifié");
+      route === "pi" ? (view.v1 ? tr("Voie PI + feedforward") : tr("Voie PI + anticipation")) : tr("Chemin non vérifié");
     const note = directMode
       ? [tr("PI/FF contournés"), tr("SmartPI déclare une voie directe en {0}.", directMode.toLocaleLowerCase(locale()))]
       : route !== "pi"
@@ -41,10 +42,14 @@ export class ControlDiagram extends LitElement {
     const warning = route === "pi" && (timing === true || saturation !== null);
     const steps: readonly (readonly [ControlBlock, string, string | null, string])[] = route === "direct"
       ? [[command, tr("Décision"), directMode, tr("Voie directe")], [applied, tr("Sortie"), tr("Appliquée"), applied.value]]
-      : [[command, tr("Demande"), route === "pi" ? tr("PI + anticipation") : tr("Demandée"), command.value],
+      : [[command, tr("Demande"), route === "pi" ? (view.v1 ? tr("PI + feedforward") : tr("PI + anticipation")) : tr("Demandée"), command.value],
           [limits, tr("Contraintes"), tr("Limites et timing"), route === "pi" ? limits.value : tr("Chemin non vérifié")],
           [applied, tr("Sortie"), tr("Appliquée"), applied.value]];
     const quickBlocks = route === "pi" ? [temperature, setpoint, pi, ff, model] : [temperature, setpoint, model];
+    const measured = num(at(this.diagnostic.live, temperature.path));
+    const target = num(at(this.diagnostic.live, setpoint.path));
+    const gap = view.v1 && this.diagnostic.available && measured !== null && target !== null
+      ? num(target - measured) : null;
     const updated = this.diagnostic.lastUpdated;
     const time = updated ? new Date(updated) : null;
     const timestamp = this.diagnostic.available && time && Number.isFinite(time.valueOf())
@@ -59,6 +64,7 @@ export class ControlDiagram extends LitElement {
       [660, 80],
       [660, 265],
       [235, 300],
+      [20, 275],
     ];
     return html`<div class="intro">
         <div>
@@ -70,7 +76,11 @@ export class ControlDiagram extends LitElement {
       <p class="muted stamp">${timestamp}</p>
       <dl class="snapshot">
         <div><dt>${tr("Température intérieure")}</dt><dd>${temperature.value}</dd><small>${tr("Mesure publiée")}</small></div>
-        <div><dt>${setpoint.title}</dt><dd>${setpoint.value}</dd><small>${view.bypass ? tr("Voie P contournée") : tr("Voie proportionnelle")}</small></div>
+        <div><dt>${setpoint.title}</dt><dd>${setpoint.value}</dd>${view.v1
+          ? gap === null ? nothing : html`<small>${tr("Écart à la mesure : {0} {1}",
+            numberFormat({maximumFractionDigits: 2, signDisplay: "exceptZero"}).format(gap),
+            this.diagnostic.temperatureUnit ?? tr("unité source"))}</small>`
+          : html`<small>${view.bypass ? tr("Voie P contournée") : tr("Voie proportionnelle")}</small>`}</div>
         <div><dt>${tr("Commande demandée")}</dt><dd>${view.bypass ? "—" : command.value}</dd>
           <small>${view.bypass ? tr("Voie PI contournée") : tr("Demande publiée")}</small></div>
         <div><dt>${tr("Commande appliquée")}</dt><dd>${applied.value}</dd><small>${tr("Signal de commande")}</small></div>
@@ -91,7 +101,7 @@ export class ControlDiagram extends LitElement {
         </ol>
         <div class="quick-blocks" role="group" aria-label="${tr("Signaux associés")}">
           ${quickBlocks.map((block) => html`<button type="button" aria-pressed=${block.id === chosen.id}
-            aria-controls="signal-inspector" @click=${() => select(block.id)}>${block.id === "ff" ? tr("Anticipation") : block.title}</button>`)}
+            aria-controls="signal-inspector" @click=${() => select(block.id)}>${block.id === "ff" && !view.v1 ? tr("Anticipation") : block.title}</button>`)}
         </div>
       </section>
       <aside id="signal-inspector" aria-labelledby="signal-title">
@@ -101,8 +111,9 @@ export class ControlDiagram extends LitElement {
         <dl>
           <div><dt>${tr("Valeur du bloc")}</dt><dd>${chosen.value}</dd>
             ${this.expert ? html`<code>${tr("attributes.live.")}${chosen.path}</code>` : null}</div>
+          ${hasDiagnosticValue(at(this.diagnostic.live, chosen.reasonPath)) ? html`
           <div><dt>${tr("Motif ou contexte publié")}</dt><dd>${chosen.reason}</dd>
-            ${this.expert ? html`<code>${tr("attributes.live.")}${chosen.reasonPath}</code>` : null}</div>
+            ${this.expert ? html`<code>${tr("attributes.live.")}${chosen.reasonPath}</code>` : null}</div>` : nothing}
           ${view.detail(chosen, this.expert).map((row) => html`<div>
             <dt>${row.label}</dt><dd>${row.value}</dd>
             ${this.expert ? html`<code>${tr("attributes.live.")}${row.path}</code>${row.reliability ? html`<code>${tr("Fiabilité")} · ${row.reliability}</code>` : null}` : null}
@@ -141,8 +152,10 @@ export class ControlDiagram extends LitElement {
           ${view.route === "pi"
             ? svg`<path class="flow" d="M635 125 H660"/><path class="flow" d="M752 170 V265"/>`
             : null}
+          ${outdoor && view.usesOutdoorFeedforward
+            ? svg`<path class="flow outdoor-input" d="M205 315 H219 V220 H235"/>` : nothing}
           ${route !== "unavailable" ? svg`<path class="flow feedback" d="M660 315 H420" />
-            <path class="flow feedback" d="M235 345 H110 V245" />` : nothing}
+            <path class="flow feedback" d=${outdoor ? "M235 373 H224 V389 H9 V216 H20" : "M235 345 H110 V245"} />` : nothing}
           ${blocks.map(
             (
               b,

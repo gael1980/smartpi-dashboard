@@ -213,7 +213,7 @@ try {
     v.recorderEntity=v.diagnostic.entityId;v.preferSession=false;v.range=[time-1,time+1];v.inspection={entityId:v.diagnostic.entityId,recorder:true,time};v.block='model';
     await v.updateComplete;
     const details=root.querySelector('#block-detail'),values=[...details.querySelectorAll('dd')].map(e=>e.textContent);
-    const valid=values[0].startsWith('0 ')&&values[1].includes('0,001')&&values[2]==='Non archivé'&&root.querySelector('.replay-bar').textContent.includes('Recorder conserve');
+    const valid=values[0].startsWith('0 ')&&values[1].includes('0,001')&&values.length===2&&root.querySelector('.replay-bar').textContent.includes('Recorder conserve');
     Object.assign(v,saved);await v.updateComplete;return valid;
   `);
   assert.ok(checks.standardRecorderInspector);
@@ -327,7 +327,7 @@ try {
     const aligned = charts.every(c => c.selectedTime === time);
     const panel = root.querySelector('.publication');
     const recorder = panel.querySelector('time').dateTime === new Date(time * 1000).toISOString()
-      && panel.textContent.includes('Recorder') && panel.textContent.includes('Non archivé')
+      && panel.textContent.includes('Recorder') && !panel.textContent.includes('Limitation par temporisation')
       && !root.querySelector('.active-path');
     const gap = charts[0].samples.find(s => s.state === 'unavailable');
     charts[0].dispatchEvent(new CustomEvent('inspect-publication', { detail: gap.time, bubbles: true, composed: true }));
@@ -726,7 +726,7 @@ try {
       &&!m.querySelector('[data-transaction] time')&&!m.textContent.includes('future_hold');
     maintenance.diagnostic={...diagnostic,lastUpdated:new Date(Date.now()-700000).toISOString(),live:{}};await maintenance.updateComplete;
     const quality=m.querySelector('smartpi-publication-quality');await quality.updateComplete;
-    valid&&=field(m,'hold-source')==='Indisponible'&&m.textContent.includes('Aucun transfert daté publié')&&quality.shadowRoot.textContent.includes('ancienne');
+    valid&&=!field(m,'hold-source')&&m.textContent.includes('Aucun détail publié')&&quality.shadowRoot.textContent.includes('ancienne');
     maintenance.remove();learning.remove();
     const integrated=[...p.shadowRoot.querySelectorAll('smartpi-explanations')];
     return valid&&integrated.some(e=>e.mode==='maintenance')&&integrated.some(e=>e.mode==='learning')&&f.calls.length===0;
@@ -746,7 +746,7 @@ try {
   }
   checks.learningCompact = await journey(`
     const learn=()=>p.shadowRoot.querySelector('.learn');
-    const compact=learn().textContent.includes('Surveillance du modèle')&&!learn().querySelector('progress')
+    const compact=learn().textContent.includes('Surveillance du modèle')&&learn().querySelectorAll('progress').length===2
       &&learn().querySelector('details')&&!learn().querySelector('details').open;
     const original=structuredClone(f.sensor.attributes.live.learning);
     for(const stage of ['learning','degraded','bootstrap',undefined]){
@@ -1128,6 +1128,102 @@ try {
       && document.documentElement.scrollWidth <= innerWidth && fixture.counts.writes === 0;
   `);
   assert.ok(checks.englishDirectAndRecorderError);
+  checks.v1ControlAndModelPanels = await run(`
+    window.historyMode = '';
+    const hass = fixture.language('fr-FR');
+    const live = hass.states['sensor.atelier'].attributes.live;
+    live.learning.start.pulse = 'none';
+    live.temperature.outdoor = 0;
+    live.feedforward = {source: 'learned model'};
+    live.analysis.feedforward = {reason: 'ff_none'};
+    live.room_model = {used_by_regulation: false, status: 'learning'};
+    p.hass = hass;
+    await p.updateComplete; await v.updateComplete;
+    const diagram = root.querySelector('smartpi-control-diagram');
+    const chain = root.querySelector('smartpi-command-chain');
+    await Promise.all([diagram.updateComplete, chain.updateComplete]);
+    const d = diagram.shadowRoot;
+    const tile = d.querySelector('.snapshot > div:nth-child(2)');
+    const setpoint = tile.querySelector('dt').textContent === 'Consigne'
+      && tile.querySelector('dd').textContent === '21 °C'
+      && tile.textContent.includes('+1,75 °C');
+    const outdoor = !!d.querySelector('svg .outdoor-input')
+      && [...d.querySelectorAll('svg .block')].some(block => block.getAttribute('aria-label').includes('Température extérieure : 0 °C'));
+    const chainV1 = !/FF[123]|Consigne filtrée/.test(chain.shadowRoot.textContent)
+      && !d.textContent.includes('Consigne filtrée');
+    v.tab = 'model'; await v.updateComplete;
+    const v1Model = root.textContent.includes('Modèle A/B (1R1C)') && root.textContent.includes('Modèle de pièce expérimental')
+      && root.textContent.includes('Constante de temps de l’émetteur') && !root.textContent.includes('Thermal Twin');
+    v.tab = 'learning'; await v.updateComplete;
+    const v1Learning = !root.textContent.includes('Temps morts actuels · chauffe');
+    return {setpoint, outdoor, chainV1, v1Model, v1Learning};
+  `);
+  assert.ok(Object.values(checks.v1ControlAndModelPanels).every(Boolean), JSON.stringify(checks.v1ControlAndModelPanels));
+  checks.optionalDiagnostics = await run(`
+    const hass = fixture.language('en-US');
+    const live = hass.states['sensor.atelier'].attributes.live;
+    live.learning.start.pulse = 'none';
+    live.learning.block_reason = null;
+    live.water = {mode: 'off', water_temperature: null, water_too_cold: false};
+    live.model.tau_reliable = false;
+    live.model.tau_min = 9999;
+    delete live.model.dead_time_s;
+    delete live.model.response_time_constant_s;
+    delete live.temperature.outdoor;
+    p.hass = hass;
+    await p.updateComplete; await v.updateComplete;
+    const sections = [...p.shadowRoot.querySelectorAll('.details-list summary')];
+    const optional = !sections.some(item => item.textContent.includes('Hydronic heating'))
+      && !p.shadowRoot.querySelector('.learn').textContent.includes('Pause reason')
+      && !p.shadowRoot.querySelector('.details-list').textContent.includes('9999');
+    v.tab = 'model'; await v.updateComplete;
+    const waiting = root.textContent.includes('SmartPI has yet to publish response model delays.')
+      && !root.textContent.includes('9999');
+    v.tab = 'evolution'; await v.updateComplete;
+    const time = v.range[1] - 25;
+    v.recorder = [{time, state: 'stable', live: {}, history: {
+      temperature: {indoor: 18.91, setpoint: 19.5, anticipated: null},
+      power: {applied_percent: 0, command_percent: 0},
+      learning: {block_reason: null},
+    }}];
+    v.inspection = {entityId: v.diagnostic.entityId, recorder: true, time};
+    v.block = 'ff';
+    await v.updateComplete;
+    const inspection = root.querySelector('.publication').textContent;
+    return optional && waiting && inspection.includes('0 %') && !inspection.includes('Not archived')
+      && !inspection.includes('Pause reason') && !inspection.includes('FF3');
+  `);
+  assert.ok(checks.optionalDiagnostics);
+  checks.learningBarsAndLocales = await run(`
+    const hass = fixture.language('fr-FR');
+    const live = hass.states['sensor.atelier'].attributes.live;
+    Object.assign(live.learning, {stage: 'monitoring', emea_samples_a: 31, emea_samples_b: 28, history_target: 31});
+    const sample = (date, a, b) => ({
+      time: Date.parse(date) / 1000, state: 'stable', context: 'heat', history: {},
+      live: {temperature: {setpoint: 21}, learning: {emea_samples_a: a, emea_samples_b: b}},
+    });
+    const dates = [
+      sample('2026-12-03T12:00:00Z', 30, 27),
+      sample('2026-12-04T12:00:00Z', 31, 27),
+      sample('2026-12-05T12:00:00Z', 31, 28),
+    ];
+    const original = p.sessionHistory.get.bind(p.sessionHistory);
+    p.sessionHistory.get = id => id === 'sensor.atelier' ? dates : original(id);
+    const panel = p.shadowRoot;
+    const gauge = id => panel.querySelector('[data-learning="' + id + '"]');
+    p.hass = hass; await p.updateComplete;
+    const values = gauge('A').querySelector('progress').max === 31 && gauge('A').querySelector('progress').value === 31
+      && gauge('B').querySelector('progress').value === 28;
+    const french = gauge('A').querySelector('.learning-dates').textContent.includes('03/12/26 au 04/12/26')
+      && gauge('B').querySelector('.learning-dates').textContent.includes('04/12/26 au 05/12/26');
+    p.hass = fixture.language('en-US'); await p.updateComplete;
+    const english = gauge('A').querySelector('.learning-dates').textContent.includes('12/03/26 to 12/04/26')
+      && gauge('B').querySelector('.learning-dates').textContent.includes('12/04/26 to 12/05/26');
+    p.sessionHistory.get = original;
+    return {values, french, english};
+  `);
+  assert.ok(Object.values(checks.learningBarsAndLocales).every(Boolean), JSON.stringify(checks.learningBarsAndLocales));
+
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(
     output + "/checks.json",

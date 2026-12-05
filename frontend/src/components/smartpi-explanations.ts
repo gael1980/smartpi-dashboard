@@ -1,6 +1,6 @@
 import {LitElement, html, css, nothing} from "lit";
 import {customElement, property} from "lit/decorators.js";
-import type {SmartPIDiagnostic} from "../adapter";
+import {at, record, type SmartPIDiagnostic} from "../adapter";
 import {SmartPIExplanations, type ExplanationRow} from "../utils/smartpi-explanations";
 import "./publication-quality";
 import {tr, locale} from "../i18n";
@@ -15,11 +15,15 @@ export class SmartPIExplanationsElement extends LitElement {
     const d = this.diagnostic;
     if (!d) return nothing;
     const model = new SmartPIExplanations(d.live, d.available, this.now * 1000), learning = this.mode === "learning";
+    const rows = (learning ? model.learning : model.maintenance).filter(row => row.published !== false);
+    const hasFFTrim = !learning && record(at(d.live, "feedforward.fftrim"));
+    if (!d.available) return html`<details class="explanation"><summary>${learning ? tr("Comprendre l’apprentissage") : tr("Pourquoi ce maintien ?")}</summary>
+      <p>${tr("Diagnostic indisponible")}</p></details>`;
     return html`<details class="explanation"><summary>${learning ? tr("Comprendre l’apprentissage") : tr("Pourquoi ce maintien ?")}</summary>
       <smartpi-publication-quality .now=${this.now} .value=${d.live} .date=${d.lastUpdated ?? ""} .available=${d.available}></smartpi-publication-quality>
       <p>${learning ? tr("Les compteurs et motifs décrivent la dernière situation publiée. Ils ne prédisent pas la date de fin de l’apprentissage.") : tr("Le maintien de l’intégrale conserve sa mémoire. Il ne signifie pas à lui seul un arrêt de la chauffe ; les commandes FF et PI gardent leur rôle.")}</p>
-      ${this.rows(learning ? model.learning : model.maintenance)}
-      ${!learning ? html`<section data-transaction><h4>${tr("Dernier transfert FF2 conservé")}</h4>
+      ${rows.length ? this.rows(rows) : html`<p>${tr("Aucun détail publié.")}</p>`}
+      ${hasFFTrim ? html`<section data-transaction><h4>${tr("Dernier transfert FF2 conservé")}</h4>
         ${model.transaction ? html`<p>${model.transaction.date ? html`<time datetime=${model.transaction.date}>${new Date(model.transaction.date).toLocaleString(locale())}</time>` : tr("Horodatage du transfert non vérifiable")}</p>
           <smartpi-publication-quality source="Transfert SmartPI" .now=${this.now} .value=${model.transaction.rows} .date=${model.transaction.date ?? ""} .available=${d.available}></smartpi-publication-quality>
           ${this.rows(model.transaction.rows)}

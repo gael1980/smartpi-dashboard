@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import {discover, isSmartPIV1, setpointPath} from "../.build-tests/adapter.mjs";
 import {archivedDiagnostic} from "../.build-tests/utils/archived-diagnostic.mjs";
 import {ControlPresentation} from "../.build-tests/utils/control.mjs";
-import {decodeRows, observedEvents, observedTracking, sameSampleContext, valueAt, RecorderFormatError} from "../.build-tests/utils/timeseries.mjs";
+import {decodeRows, learningObservationRange, observedEvents, observedTracking, sameSampleContext, valueAt, RecorderFormatError} from "../.build-tests/utils/timeseries.mjs";
 import {readHistory} from "../.build-tests/services/history.mjs";
 import {setLanguage, tr} from "../.build-tests/i18n.mjs";
 
 const legacy = {
   schema_version: 2,
-  live: {control: {mode: "hysteresis", phase: "Hysteresis"}, setpoint: {filtered_setpoint: 20}},
+  live: {
+    control: {mode: "hysteresis", phase: "Hysteresis"},
+    setpoint: {filtered_setpoint: 20},
+    analysis: {feedforward: {u_ff1: .1, u_ff3: 0}},
+  },
   history: {temperature: {indoor: 19}, setpoint: {filtered_setpoint: 20}},
 };
 const v1 = {
@@ -32,7 +36,7 @@ const v1 = {
   },
 };
 function diagnostic(attributes) {
-  return discover({states: {"sensor.demo": {entity_id: "sensor.demo", state: "active", attributes}}})[0];
+  return discover({config: {unit_system: {temperature: "°C"}}, states: {"sensor.demo": {entity_id: "sensor.demo", state: "active", attributes}}})[0];
 }
 
 test.afterEach(() => setLanguage("fr"));
@@ -90,6 +94,37 @@ test("direct learning between pulses keeps the PI path, active pulses and guard 
   }
 });
 
+test("the v1 feedforward view uses the published outdoor input and reason", () => {
+  const full = diagnostic(v1);
+  const partial = {live: {temperature: {setpoint: null}}, history: {}};
+  assert.equal(isSmartPIV1(partial), true);
+  assert.equal(setpointPath(partial), "temperature.setpoint");
+
+  const viewFor = (outdoor, reason) => new ControlPresentation({...full, live: {
+    ...full.live, temperature: {...full.live.temperature, outdoor},
+    analysis: {...full.live.analysis, feedforward: {reason}},
+  }});
+  const normal = viewFor(0, "ff_none");
+  const block = normal.blocks().find(item => item.id === "ff");
+  assert.ok(normal.usesOutdoorFeedforward);
+  assert.equal(normal.blocks().find(item => item.id === "outdoor").value, "0 °C");
+  assert.equal(normal.detail(block, false).find(item => item.path === "temperature.outdoor").value, "0 °C");
+  assert.equal(block.reason, "Modèle A/B");
+  assert.ok(normal.chain().every(item => !["FF1", "FF2", "FF3"].includes(item.label)));
+
+  const missing = viewFor(null, "ff_no_ext_temp");
+  assert.equal(missing.usesOutdoorFeedforward, false);
+  assert.equal(missing.blocks().some(item => item.id === "outdoor"), false);
+  assert.equal(missing.feedforwardReason, "Aucune température extérieure reçue");
+  assert.equal(viewFor(5, "no water sensor").usesOutdoorFeedforward, false);
+  assert.equal(viewFor(null, "ff_none").usesOutdoorFeedforward, false);
+  assert.equal(viewFor(null, "ff_none").feedforwardReason, "Modèle A/B");
+
+  const older = new ControlPresentation(diagnostic(legacy));
+  assert.equal(older.blocks()[0].path, "setpoint.filtered_setpoint");
+  assert.ok(older.chain().some(item => item.label === "FF3"));
+});
+
 test("invalid Recorder responses have a language-independent error type", async () => {
   setLanguage("en");
   await assert.rejects(readHistory({callWS: async () => null}, "sensor.demo", 1, 10), error => {
@@ -97,4 +132,27 @@ test("invalid Recorder responses have a language-independent error type", async 
     assert.equal(tr(error.message), "Recorder response format not recognised.");
     return true;
   });
+});
+
+
+test("observed learning dates are separate by coefficient and stop at resets", () => {
+  const sample = (time, a, b, updatesA, context = "heat", state = "stable") => ({
+    time, state, context,
+    live: {temperature: {setpoint: 20}, learning: {emea_samples_a: a, emea_samples_b: b, accepted_updates_a: updatesA}},
+    history: {},
+  });
+  const samples = [
+    sample(1, 30, 0, 40),
+    sample(2, 31, 0, 41),
+    sample(3, 31, 1, 41),
+    sample(4, 31, 1, 42),
+  ];
+  assert.deepEqual(learningObservationRange(samples, "a"), [1, 4]);
+  assert.deepEqual(learningObservationRange(samples, "b"), [2, 3]);
+  assert.equal(learningObservationRange([samples[0]], "a"), null);
+  const reset = [...samples, sample(5, 0, 1, 0), sample(6, 1, 1, 1)];
+  assert.deepEqual(learningObservationRange(reset, "a"), [5, 6]);
+  assert.deepEqual(learningObservationRange(reset, "b"), [2, 3]);
+  assert.equal(learningObservationRange([...reset, sample(7, 1, 1, 1, "cool")], "a"), null);
+  assert.equal(learningObservationRange([...reset, sample(7, 1, 1, 1, "heat", "unavailable")], "b"), null);
 });

@@ -53,6 +53,24 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         async_unregister_panel(self.hass)
         self.assertEqual(self.http.async_register_static_paths.await_count, 2)
 
+    async def test_module_url_changes_with_the_bundle_at_the_same_version(self):
+        from homeassistant.components.frontend import DATA_PANELS
+        from custom_components.smartpi_dashboard.const import PANEL_JS, PANEL_URL_PATH
+        from custom_components.smartpi_dashboard.panel import async_register_panel, async_unregister_panel
+
+        frontend = Path(self.temp.name)
+        bundle = frontend / PANEL_JS
+        with patch("custom_components.smartpi_dashboard.panel.FRONTEND_DIR", frontend):
+            urls = []
+            for content in (b"export const build = 1", b"export const build = 2"):
+                bundle.write_bytes(content)
+                await async_register_panel(self.hass, "0.5.0")
+                panel = self.hass.data[DATA_PANELS][PANEL_URL_PATH]
+                urls.append(panel.config["_panel_custom"]["module_url"])
+                async_unregister_panel(self.hass)
+            self.assertNotEqual(*urls)
+            self.assertTrue(all("?v=0.5.0-" in url for url in urls))
+
     async def test_config_flow_single_instance(self):
         from custom_components.smartpi_dashboard.config_flow import SmartPIDashboardConfigFlow
         flow = SmartPIDashboardConfigFlow()

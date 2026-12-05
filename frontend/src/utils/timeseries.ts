@@ -259,6 +259,38 @@ export class SessionHistory {
   }
 }
 
+/**
+ * Bound observed counter changes, without assigning dates to retained measurements.
+ * A mode change, reset, or unavailable publication ends the previous observation range.
+ */
+export function learningObservationRange(samples: readonly Sample[], coefficient: "a" | "b") {
+  const count = (sample: Sample, path: string) => {
+    const value = num(at(sample.live, `learning.${path}_${coefficient}`));
+    return value !== null && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  };
+  let range: [number, number] | null = null;
+  for (let i = 1; i < samples.length; i++) {
+    const [before, after] = [samples[i - 1], samples[i]];
+    if (!sameSampleContext(before, after) ||
+      [before, after].some(sample => ["unknown", "unavailable", "inactive"].includes(sample.state))) {
+      range = null;
+      continue;
+    }
+    const collected = count(after, "emea_samples");
+    const previousCollected = count(before, "emea_samples");
+    const accepted = count(after, "accepted_updates");
+    const previousAccepted = count(before, "accepted_updates");
+    if (collected === null || previousCollected === null || collected < previousCollected ||
+      (accepted !== null && previousAccepted !== null && accepted < previousAccepted)) {
+      range = null;
+      continue;
+    }
+    if (collected > previousCollected || (accepted !== null && previousAccepted !== null && accepted > previousAccepted))
+      range = [range?.[0] ?? before.time, after.time];
+  }
+  return range;
+}
+
 export interface LearningMark {
   time: number;
   kind: "A" | "B" | "Chauffe" | "Refroidissement";

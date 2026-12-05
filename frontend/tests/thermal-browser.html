@@ -10,7 +10,7 @@ const panel=document.createElement('smartpi-dashboard-panel');document.body.appe
 const date=()=>new Date().toISOString();
 const sensor={entity_id:'sensor.demo_smartpi',state:'stable',last_updated:date(),attributes:{friendly_name:'Salon SmartPI Diagnostics',schema_version:2,history:{},live:{
  temperature:{indoor:19.2,outdoor:8},setpoint:{filtered_setpoint:19.7},control:{mode:'smartpi',phase:'Stable'},model:{tau_reliable:true,confidence:'ab_reliable'},
- analysis:{twin:{twin_status:'ok',twin_model_reliable:true,twin_warming_up:false,eta_s:2100,eta_reason:'ok'}},learning:{stage:'monitoring'},power:{applied_percent:42}
+ analysis:{twin:{twin_status:'ok',twin_model_reliable:true,twin_warming_up:false,eta_s:2100,eta_reason:'ok'}},learning:{stage:'monitoring',emea_samples_a:31,emea_samples_b:31,history_target:31},power:{applied_percent:42}
 }}};
 const climate={entity_id:'climate.demo_salon',state:'heat',last_updated:date(),attributes:{friendly_name:'Salon',temperature:20,min_temp:7,max_temp:30,target_temp_step:.5,supported_features:17,preset_mode:'comfort',preset_modes:['frost','eco','comfort','boost','activity','none'],
  specific_states:{regulation_diagnostics:sensor.entity_id,is_locked:false},configuration:{temperature_unit:'°C'},hvac_action:'heating',preset_temperatures:{frost_temp:7,eco_temp:17,comfort_temp:20,boost_temp:21}

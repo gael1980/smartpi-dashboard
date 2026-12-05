@@ -2,18 +2,23 @@
 
 ## SmartPI 1.0.0 et publications antérieures
 
+[L’inventaire par champ](docs/SMARTPI_FIELD_COMPATIBILITY.md) indique ce qui est
+publié au direct et dans Recorder pour les deux releases.
+
 La version SmartPI et le numéro de schéma évoluent indépendamment. SmartPI 0.6.7
 et 1.0.0 publient tous deux le schéma 2. Le panneau reconnaît les champs propres
-à 1.0 sur chaque publication, y compris `history.temperature.anticipated` quand
+à 1.0 sur chaque publication, notamment `temperature.setpoint` et `temperature.anticipated` quand
 sa valeur est nulle. Chaque série conserve les lacunes de sa propre source.
 
 | Vue / donnée | SmartPI antérieur à 1.0 (schéma 2) | SmartPI 1.0.0 |
 | --- | --- | --- |
 | Température et consigne | `temperature.indoor`, `setpoint.filtered_setpoint` | `temperature.indoor`, `temperature.setpoint` et `temperature.anticipated`. Les deux références de consigne gardent des courbes distinctes dans une fenêtre mixte. |
-| Écart descriptif | Consigne filtrée − mesure intérieure | Consigne publiée − mesure intérieure. Le calcul utilise un seul échantillon. Les segments se coupent à la migration et le résumé refuse de mélanger les deux références. |
+| Écart descriptif | Consigne filtrée − mesure intérieure | Consigne publiée − mesure intérieure. Le bandeau indique la consigne puis l’écart signé, calculé sur un seul échantillon. Les segments se coupent à la migration et le résumé refuse de mélanger les deux références. |
 | PI | `analysis.control.error_p` et `temperature.error` | P utilise l’erreur sur la température anticipée, I l’erreur brute. Les deux erreurs sont signées par le mode de régulation. Les contributions `power.p_percent` et `power.i_percent` sont des valeurs publiées en % de commande. `analysis.control.deadband_integral_percent` est une vitesse relative. |
 | Voie directe | Hystérésis et ancienne calibration | `control.mode` signale l’hystérésis ou la coupure de chauffe. `control.phase=Calibration` identifie une impulsion de calibration. `learning.start.pulse` distingue une impulsion d’apprentissage de la régulation PI entre impulsions. |
-| Feedforward | FF2/FF3 et trajet Twin selon publication | `feedforward.source` et `power.ff_percent`. Les vues de trajectoire, Twin, ETA et ancienne autocalibration sont masquées pour cette génération. |
+| Feedforward | FF structurel, correction lente FF2 et correction prédictive FF3 selon publication | Le FF de maintien utilise le rapport signé B/A et la différence entre consigne et température extérieure mémorisée par SmartPI, avec borne et montée progressive de la contribution. En cas de perte de mesure, SmartPI peut garder la dernière valeur reçue. Le panneau affiche `power.ff_percent`, la température extérieure publiée et `analysis.feedforward.reason`. Une courbe de chauffe sans sonde d’eau désactive le FF extérieur pendant la chauffe. |
+| Modèle A/B (1R1C) | `model.a` et `model.b`, modèle thermique du premier ordre | Conservé pour le PI et le feedforward. Le modèle de réponse de l’émetteur complète ce modèle. `room_model` désigne un autre modèle, expérimental, pour observer la pièce. |
+| Champs retirés | Trajectoire, FF2/FF3, Twin et ETA, ancienne calibration et autocalibration | Les vues du direct 1.0 masquent ces champs. Une ancienne publication qui possède ces champs peut toujours être inspectée. |
 | Modèle de réponse | Temps morts par mode avec drapeaux de fiabilité | `model.dead_time_s`, `model.response_time_constant_s`, `model.response_source` et `model.response_confidence` du mode publié. Le temps mort effectif est celui publié. `model.tau_min` reste soumis à `model.tau_reliable`. |
 | Apprentissage et calibration | Compteurs et motifs du direct selon disponibilité | `learning.start`, `learning.block_reason` et `calibration` du direct. Recorder reçoit notamment les étapes et motifs d’apprentissage et l’état de calibration, sans les compteurs d’impulsions. |
 | Chauffage à eau et modèle de pièce | — | `water` et `room_model`. Les erreurs de prévision du modèle de pièce décrivent son suivi expérimental. Le modèle de pièce sert à l’observation. |
@@ -27,7 +32,10 @@ versions antérieures.
 [Publication SmartPI 1.0.0](https://github.com/KipK/vtherm_smartpi/releases/tag/1.0.0) ·
 [Diagnostic direct 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/smartpi/diagnostics.py) ·
 [Historique 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py) ·
-[Historique 0.6.7](https://github.com/KipK/vtherm_smartpi/blob/0.6.7/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py).
+[Historique 0.6.7](https://github.com/KipK/vtherm_smartpi/blob/0.6.7/custom_components/vtherm_smartpi/smartpi/diagnostic_history.py) ·
+[Feedforward 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/smartpi/feedforward.py) ·
+[Code de régulation 1.0.0](https://github.com/KipK/vtherm_smartpi/blob/1.0.0/custom_components/vtherm_smartpi/algo.py) ·
+[Modèles thermiques RC, Bacher et Madsen (2011)](https://orbit.dtu.dk/en/publications/identifying-suitable-models-for-the-heat-dynamics-of-buildings/).
 
 ## Simplification locale — 16 novembre 2026
 

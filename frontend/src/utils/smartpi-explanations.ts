@@ -1,7 +1,7 @@
-import {at, num, record, type Rec} from "../adapter";
+import {at, num, record, hasDiagnosticValue, type Rec} from "../adapter";
 import {tr, N_, numberFormat, translatedTable} from "../i18n";
 
-export interface ExplanationRow {key: string; label: string; value: string}
+export interface ExplanationRow {key: string; label: string; value: string; published?: boolean}
 const codes: Record<string, string> = translatedTable({
   none: N_("Aucun motif indiqué"), init: N_("Initialisation"), reset: N_("Réinitialisation"),
   deadband_hysteresis_shell: N_("Intégrale conservée dans la couronne d’hystérésis de la bande morte"),
@@ -59,8 +59,14 @@ export class SmartPIExplanations {
   readonly transaction: {date: string | null; rows: ExplanationRow[]} | null;
   constructor(live: Rec, available = true, now = Date.now()) {
     if (!available) live = {};
-    const code = (key: string, label: string, path: string): ExplanationRow => ({key, label, value: publishedCode(at(live, path))});
-    const number = (key: string, label: string, path: string, unit = ""): ExplanationRow => ({key, label, value: numeric(at(live, path), unit)});
+    const code = (key: string, label: string, path: string): ExplanationRow => {
+      const value = at(live, path);
+      return {key, label, value: publishedCode(value), published: typeof value === "string" && hasDiagnosticValue(value)};
+    };
+    const number = (key: string, label: string, path: string, unit = ""): ExplanationRow => {
+      const value = at(live, path);
+      return {key, label, value: numeric(value, unit), published: num(value) !== null};
+    };
     this.maintenance = [
       code("hold-source", tr("Origine du maintien de l’intégrale"), "temperature.integral_hold_source"),
       code("hold-mode", tr("Mode de maintien de l’intégrale"), "temperature.integral_hold_mode"),
@@ -98,7 +104,7 @@ export class SmartPIExplanations {
       number("lag-episodes", tr("Épisodes observés pour le délai"), "analysis.learning.response_lag.episodes"),
       number("lag-target", tr("Seuil d’épisodes publié"), "analysis.learning.response_lag.episodes_target"),
       code("lag-reason", tr("Motif du délai de réponse"), "analysis.learning.response_lag.last_reason"),
-      {key: "tau", label: tr("Constante de temps τ"), value: at(live, "model.tau_reliable") === true ? numeric(at(live, "model.tau_min"), " min") : tr("Non interprétable · fiabilité non établie")},
+      {key: "tau", label: tr("Constante de temps τ"), published: typeof at(live, "model.tau_reliable") === "boolean", value: at(live, "model.tau_reliable") === true ? numeric(at(live, "model.tau_min"), " min") : tr("Non interprétable · fiabilité non établie")},
     ];
   }
 }

@@ -30,6 +30,11 @@ export function at(root: unknown, path: string): unknown {
 export function num(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+/** Optional details are shown only when the publication carries a displayable value. */
+export function hasDiagnosticValue(value: unknown): boolean {
+  return typeof value === "boolean" || num(value) !== null ||
+    (typeof value === "string" && value.trim() !== "");
+}
 export function display(value: unknown, unit = "", digits = 2): string {
   const n = num(value);
   if (n !== null) return n.toLocaleString(locale(), {maximumFractionDigits: digits}) + unit;
@@ -39,7 +44,9 @@ export function display(value: unknown, unit = "", digits = 2): string {
 }
 /** Both generations publish schema_version=2. Null still identifies a published field. */
 export function isSmartPIV1({live, history}: Pick<SmartPIDiagnostic, "live" | "history">): boolean {
-  return at(history, "temperature.anticipated") !== undefined ||
+  return at(history, "temperature.setpoint") !== undefined ||
+    at(live, "temperature.setpoint") !== undefined ||
+    at(history, "temperature.anticipated") !== undefined ||
     at(live, "temperature.anticipated") !== undefined ||
     at(live, "analysis.control.anticipation_horizon_s") !== undefined;
 }

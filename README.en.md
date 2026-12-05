@@ -28,8 +28,8 @@ remain distinct. The fill represents a control percentage, not measured watts.
 
 [Dark mobile overview](docs/images/thermostats-mobile.png) · [Supervision and dated chart values](docs/images/supervision.png)
 
-The published monitoring stage uses a compact summary with expandable details.
-Active collection and degraded states keep their progress bars visible.
+The A and B progress bars stay visible during monitoring. Additional details can
+be expanded on SmartPI 0.6.
 
 ![Compact model monitoring](docs/images/surveillance-modele.png)
 
@@ -52,7 +52,7 @@ Add `gael1980/smartpi-dashboard` as a custom **Integration** repository under
 Open the sidebar panel as an administrator. Updates to a loaded custom integration
 require a Home Assistant restart.
 
-Version 0.5.0 is distributed as a [GitHub release](https://github.com/gael1980/smartpi-dashboard/releases).
+Published versions are available as [GitHub releases](https://github.com/gael1980/smartpi-dashboard/releases).
 Marketplace can discover published updates for users who have installed this custom
 repository. Discovery is periodic, not immediate. The repository is not included
 in the default catalog. Home Assistant 2026.11.0 or newer is required.

@@ -182,7 +182,7 @@ export class ThermalJourneyElement extends LitElement {
       <p class=${"status " + (this.failed ? "error" : "")} role="status" aria-live="polite">${tr(this.message)}</p>
       ${model.locked ? html`<p class="note">${tr("Thermostat verrouillé.")}</p>` : nothing}
       ${!model.climate ? html`<p class="note">${tr("Aucun thermostat explicitement lié à ce diagnostic.")}</p>` : nothing}
-      ${model.filtered !== null && target !== null && Math.abs(model.filtered - target) > 0.01 ? html`<p class="note">${tr("Consigne filtrée de la régulation :")} ${display(model.filtered, unit, 1)}</p>` : nothing}
+      ${!v1 && model.filtered !== null && target !== null && Math.abs(model.filtered - target) > 0.01 ? html`<p class="note">${tr("Consigne filtrée de la régulation :")} ${display(model.filtered, unit, 1)}</p>` : nothing}
       <p class="note scheduling">${tr("Les plannings restent gérés par ha-chauffage ou Scheduler.")}</p>
     </section>`;
   }

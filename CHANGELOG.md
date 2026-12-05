@@ -1,12 +1,18 @@
 # Changelog
 
-## Non publié — compatibilité SmartPI 1.0 et interface bilingue
+## 0.6.0 — compatibilité SmartPI 1.0 et interface bilingue
 
 - Lecture des diagnostics SmartPI 1.0 et des versions antérieures de schéma 2, y compris dans une fenêtre Recorder couvrant la migration.
 - Consigne publiée, température anticipée, termes P/I, modèle de réponse, impulsions, chauffage à eau et modèle de pièce 1.0. Les vues de trajectoire, FF2/FF3, Twin et ancienne calibration restent réservées aux diagnostics antérieurs.
 - Interface française et anglaise selon le profil Home Assistant, à partir de la contribution de Carlo Gariboldi (PR nº 3). Les axes de graphiques suivent la langue du profil et les courbes conservent leur visibilité lors d’un changement de langue.
 
-### Simplification locale
+- En 1.0, le synoptique affiche la consigne, l’écart à la mesure et l’entrée extérieure du feedforward lorsqu’elle est renseignée. La santé du modèle distingue A/B (1R1C), réponse de l’émetteur et observation de la pièce.
+- Les vues et la relecture masquent les détails optionnels absents. Inventaire des champs affichés, par release et source, dans la documentation.
+- L’URL du panneau identifie le contenu du bundle afin de distinguer deux builds portant la même version d’intégration.
+
+- Les barres A et B utilisent les mesures conservées et l’objectif publié, y compris pendant la surveillance. Sous chaque barre, les dates suivent la langue de Home Assistant quand un changement de compteur a été observé en session.
+
+### Simplification
 
 - Suppression de l’observatoire personnel, souvenirs/favoris, essais, reçus et carnet Twin, de leurs historiques, bilans et barres de suspension ; retrait de l’API de métadonnées et de la collecte/du Store backend.
 - Conservation des diagnostics et de leurs séries Recorder, de la session bornée et du réglage explicite de température/preset.

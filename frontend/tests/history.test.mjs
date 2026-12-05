@@ -298,18 +298,18 @@ test("live block details keep measured, published and guarded values distinct", 
   assert.equal(block("ff").value, "14 %");
   assert.equal(field("ff", "analysis.feedforward.u_ff_effective"), "0,19 (ratio)");
   assert.equal(field("limits", "analysis.control.forced_by_timing"), "Non");
-  assert.equal(field("model", "model.tau_min"), "Indisponible");
+  assert.equal(field("model", "model.tau_min"), undefined);
   assert.equal(field("model", "analysis.twin.twin_T_pred"), "19,2 °C");
-  assert.equal(field("model", "analysis.twin.twin_T_steady"), "Indisponible");
+  assert.equal(field("model", "analysis.twin.twin_T_steady"), undefined);
   d.live.analysis.twin.twin_warming_up = true;
-  assert.equal(field("model", "analysis.twin.twin_T_pred"), "Indisponible");
+  assert.equal(field("model", "analysis.twin.twin_T_pred"), undefined);
   d.live.calibration = { state: "HeatUp" };
   assert.equal(field("command", "power.pi_percent"), undefined);
   assert.equal(field("command", "calibration.state"), "HeatUp");
   assert.equal(block("limits").status, "Contourné");
   d.available = false;
   assert.equal(view.route, "unavailable");
-  assert.equal(field("pi", "analysis.control.error_p"), "Indisponible");
+  assert.equal(field("pi", "analysis.control.error_p"), undefined);
 });
 
 test("learning distinguishes accepted updates, resets, and Recorder variations", () => {

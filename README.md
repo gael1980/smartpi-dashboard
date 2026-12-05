@@ -29,8 +29,8 @@ Les vues sont descriptives : aucune énergie ni qualité globale du PI n’est d
 
 [Voir les cartes sur mobile en thème sombre](docs/images/thermostats-mobile.png)
 
-Lorsque SmartPI publie la phase de surveillance, les barres de collecte laissent
-place à un résumé compact ; mesures, fiabilité et motifs restent dépliables.
+Les barres A et B restent visibles pendant la surveillance. Les détails complémentaires
+restent dépliables sur SmartPI 0.6.
 
 ![Surveillance du modèle avec détails dépliables](docs/images/surveillance-modele.png)
 
@@ -141,7 +141,7 @@ au code SmartPI, l'architecture et les limites scientifiques.
 
 [![Configurer SmartPI Dashboard](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=smartpi_dashboard)
 
-La version 0.5.0 est distribuée dans les [releases GitHub](https://github.com/gael1980/smartpi-dashboard/releases).
+Les versions publiées sont distribuées dans les [releases GitHub](https://github.com/gael1980/smartpi-dashboard/releases).
 Le lien Marketplace permet d’ajouter le dépôt personnalisé ; le projet
 n’est pas encore dans le catalogue par défaut. Consulter les contrôles GitHub
 Actions avant installation et le [bilan de diffusion](docs/MARKETPLACE.md).

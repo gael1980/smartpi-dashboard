@@ -1,6 +1,7 @@
 import {
   at,
   display,
+  hasDiagnosticValue,
   inBootstrap,
   isSmartPIV1,
   setpointPath,
@@ -107,7 +108,12 @@ const v1Signals: Record<string, readonly Signal[]> = {
     [N_("Vitesse intégrale en bande morte"), "analysis.control.deadband_integral_percent", " %"],
     ...signals.pi.slice(2),
   ],
-  ff: [[N_("Source du maintien"), "feedforward.source"], [N_("Bande morte active"), "control.in_deadband"]],
+  ff: [
+    [N_("Consigne"), "temperature.setpoint", " °C"],
+    [N_("Température extérieure"), "temperature.outdoor", " °C"],
+    [N_("Source du maintien"), "feedforward.source"],
+    [N_("Bande morte active"), "control.in_deadband"],
+  ],
   direct: [...signals.direct.slice(0, 2), [N_("Impulsion d’apprentissage"), "learning.start.pulse"]],
   limits: signals.limits.slice(0, -1),
   applied: signals.applied.slice(0, -1),
@@ -127,6 +133,15 @@ export class ControlPresentation {
     return this.diagnostic.available ? this.diagnostic.live : {};
   }
   get v1() { return isSmartPIV1(this.diagnostic); }
+  get setpointTitle() {
+    return !this.v1 && (at(this.live, "setpoint.filtered_setpoint") !== undefined ||
+      at(this.diagnostic.history, "setpoint.filtered_setpoint") !== undefined)
+      ? tr("Consigne filtrée") : tr("Consigne");
+  }
+  get legacyFeedforward() {
+    return !this.v1 && ["feedforward.ff3_status", "analysis.feedforward.u_ff2", "analysis.feedforward.u_ff3"]
+      .some(path => hasDiagnosticValue(at(this.live, path)));
+  }
   get directMode() {
     if (!this.diagnostic.available) return null;
     if (this.v1) {
@@ -147,6 +162,11 @@ export class ControlPresentation {
     if (inBootstrap(this.diagnostic) || at(this.live, "control.phase") === "Hysteresis")
       return tr("Hystérésis");
     return null;
+  }
+  get usesOutdoorFeedforward() {
+    const reason = at(this.live, "analysis.feedforward.reason");
+    return this.v1 && this.route === "pi" && num(at(this.live, "temperature.outdoor")) !== null &&
+      reason === "ff_none";
   }
   get bypass() {
     return this.directMode !== null;
@@ -174,12 +194,22 @@ export class ControlPresentation {
   detail(block: ControlBlock, expert: boolean) {
     const id = block.id === "command" && this.bypass ? "direct" : block.id;
     const fields = (this.v1 ? v1Signals[id] : undefined) ?? signals[id] ?? [];
-    return (expert ? fields : fields.slice(0, overviewSize[id] ?? 4)).map(
+    const published = fields.filter(([, path, , , reliability]) =>
+      hasDiagnosticValue(reliableValue(this.live, path, reliability)));
+    return (expert ? published : published.slice(0, overviewSize[id] ?? 4)).map(
       ([label, path, unit, digits, reliability]) => {
         const value = reliableValue(this.live, path, reliability);
         return { label: tr(label), path, reliability, value: display(unit === undefined ? value : num(value), this.unit(unit), digits) };
       },
     );
+  }
+  get feedforwardReason(): string {
+    const reason = at(this.live, "analysis.feedforward.reason");
+    if (reason === "ff_no_ext_temp") return tr("Aucune température extérieure reçue");
+
+    if (reason === "no water sensor") return tr("Feedforward extérieur désactivé sur courbe de chauffe sans sonde d’eau");
+    if (reason === "ff_none") return tr("Modèle A/B");
+    return display(reason);
   }
   blocks(): ControlBlock[] {
     const v = this.live,
@@ -200,7 +230,9 @@ export class ControlPresentation {
       path,
       value: display(num(at(v, path)), this.unit(unit), path === "model.a" ? 6 : 2),
       explanation,
-      reason: display(at(v, reasonPath)),
+      reason: (id === "ff" || id === "outdoor") && this.v1
+        ? this.feedforwardReason
+        : display(at(v, reasonPath)),
       reasonPath,
       bypassed,
       status:
@@ -213,7 +245,7 @@ export class ControlPresentation {
     return [
       build(
         "setpoint",
-        this.v1 ? tr("Consigne") : tr("Consigne filtrée"),
+        this.setpointTitle,
         setpointPath(this.diagnostic),
         " °C",
         this.v1 ? tr("Consigne utilisée par SmartPI.") : tr("Le façonnage agit sur la voie proportionnelle en régime Stable. La voie intégrale utilise la consigne brute, absente du contrat historique."),
@@ -241,8 +273,8 @@ export class ControlPresentation {
         "Feedforward",
         "power.ff_percent",
         " %",
-        this.v1 ? tr("Le feedforward de maintien s’appuie sur le modèle A/B.") : tr("Entrées du feedforward : consigne brute, extérieur et modèle A/B ; corrections apprises et prédictives selon disponibilité. FF1 et FF2 sont combinés puis bornés ; FF3 modifie cette sortie avec une seconde borne, mais en bande morte le runtime retient FF final sans FF3. Ce n’est pas une somme libre de toutes les contributions."),
-        this.v1 ? "feedforward.source" : "feedforward.ff3_status",
+        this.v1 ? tr("Le feedforward de maintien utilise le rapport B/A et l’écart entre la consigne et la température extérieure. SmartPI garde la dernière valeur extérieure reçue si la mesure manque. En chauffage, une courbe de chauffe sans sonde d’eau désactive le feedforward extérieur.") : this.legacyFeedforward ? tr("Entrées du feedforward : consigne brute, extérieur et modèle A/B ; corrections apprises et prédictives selon disponibilité. FF1 et FF2 sont combinés puis bornés ; FF3 modifie cette sortie avec une seconde borne, mais en bande morte le runtime retient FF final sans FF3. Ce n’est pas une somme libre de toutes les contributions.") : tr("Feedforward publié"),
+        this.v1 ? "analysis.feedforward.reason" : "feedforward.ff3_status",
         viaPI, bypass,
       ),
       build(
@@ -262,7 +294,7 @@ export class ControlPresentation {
         "power.limited_percent",
         " %",
         tr("La pente et le maximum précèdent les contraintes de timing ; une courbe de vanne peut ensuite changer l’espace de commande. Aucun motif n’est déduit d’un simple écart."),
-        this.v1 ? "analysis.control.forced_by_timing" : "analysis.control.integral_guard_mode",
+        "analysis.control.forced_by_timing",
         viaPI, bypass,
       ),
       build(
@@ -275,12 +307,20 @@ export class ControlPresentation {
       ),
       build(
         "model",
-        tr("Pièce et modèle A/B"),
+        this.v1 ? tr("Modèle A/B (1R1C)") : tr("Pièce et modèle A/B"),
         "model.a",
         " °C/min/u",
         tr("La pièce est un système physique. A/B ne sont que son modèle appris ; la confiance publiée ne constitue pas une validation physique indépendante."),
         "model.confidence",
       ),
+      ...(this.v1 && num(at(v, "temperature.outdoor")) !== null ? [build(
+        "outdoor",
+        tr("Température extérieure"),
+        "temperature.outdoor",
+        " °C",
+        tr("Température extérieure publiée par SmartPI pour la régulation."),
+        "analysis.feedforward.reason",
+      )] : []),
     ];
   }
   chain() {
@@ -309,6 +349,6 @@ export class ControlPresentation {
         path: path as string,
         value: n === null ? null : n * (ratio ? 100 : 1),
       };
-    });
+    }).filter(row => row.value !== null);
   }
 }

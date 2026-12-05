@@ -46,6 +46,7 @@
           control: {
             mode,
             phase: mode === "hysteresis" ? "Hysteresis" : "Stable",
+            hysteresis_state: mode === "hysteresis" ? "ON" : null,
             saturation_state: "NO_SAT",
             in_deadband: false,
             in_deadtime_window: false,
