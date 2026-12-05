@@ -187,6 +187,41 @@ export function observedTracking(samples: readonly Sample[]) {
     largestInterval: compatible ? largestInterval : null,
   };
 }
+export interface StateSegment {
+  label: string;
+  start: number;
+  end: number;
+}
+
+/** Link equal reported states across short gaps in a single observed context. */
+export function stateSegments(samples: readonly Sample[], ...paths: string[]): StateSegment[] {
+  const segments: StateSegment[] = [];
+  let previous: Sample | undefined;
+  let active: StateSegment | undefined;
+  for (const sample of samples) {
+    const parts = paths.map(path => {
+      const archived = at(sample.history, path);
+      const value = archived === undefined ? at(sample.live, path) : archived;
+      return typeof value === "string" ? value.trim() : "";
+    }).filter(Boolean);
+    const label = [...new Set(parts)].join(" · ");
+    if (!label || ["unknown", "unavailable", "inactive"].includes(sample.state)) {
+      previous = undefined;
+      active = undefined;
+      continue;
+    }
+    const gap = previous ? sample.time - previous.time : Infinity;
+    if (active?.label === label && previous && gap > 0 && gap <= 600 && sameSampleContext(previous, sample)) {
+      active.end = sample.time;
+    } else {
+      active = {label, start: sample.time, end: sample.time};
+      segments.push(active);
+    }
+    previous = sample;
+  }
+  return segments;
+}
+
 export function usable(samples: Sample[]): boolean {
   return samples.some((s) => HISTORY_PATHS.some((p) => valueAt(s, p) !== null));
 }

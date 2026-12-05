@@ -39,6 +39,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotIn("smartpi_dashboard/observatory", sources)
         backend = "\n".join(p.read_text() for p in COMPONENT.glob("*.py"))
         self.assertNotIn("helpers.storage", backend)
+        self.assertNotIn(".storage", backend)
+        self.assertNotIn("async_register_command", backend)
+        self.assertNotIn("smartpi_dashboard/learning_storage", sources)
         self.assertNotIn("EVENT_STATE_CHANGED", backend)
         for forbidden in ("services.async_call", "states.async_set", "async_update_entry", "async_register_entity_service"):
             self.assertNotIn(forbidden, backend)

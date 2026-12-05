@@ -1262,6 +1262,78 @@ try {
   `);
   assert.ok(Object.values(checks.deadband).every(Boolean), JSON.stringify(checks.deadband));
 
+  checks.publicQuietPeriods = await run(`
+    const hass = fixture.language('en-US');
+    const live = hass.states['sensor.atelier'].attributes.live;
+    live.room_model = {quiet_periods: {count: 3, last: {
+      start: '2026-12-03T19:24:00+01:00', end: '2026-12-04T06:24:00+01:00',
+    }}};
+    p.hass = hass; await p.updateComplete; await v.updateComplete;
+    v.tab = 'learning'; await v.updateComplete;
+    const quiet = root.querySelector('.quiet-periods');
+    const detected = quiet?.textContent.includes('Quiet periods recorded: 3')
+      && quiet.textContent.includes('Last quiet period from ');
+    live.room_model.quiet_periods = {count: 0, last: null};
+    p.hass = {...hass}; await p.updateComplete; await v.updateComplete;
+    const empty = root.querySelector('.quiet-periods')?.textContent.includes('Quiet periods recorded: 0')
+      && !root.querySelector('.quiet-periods').textContent.includes('Last quiet period');
+    delete live.room_model.quiet_periods;
+    p.hass = {...hass}; await p.updateComplete; await v.updateComplete;
+    return {detected: !!detected, empty: !!empty, absent: !root.querySelector('.quiet-periods')};
+  `);
+  assert.ok(Object.values(checks.publicQuietPeriods).every(Boolean), JSON.stringify(checks.publicQuietPeriods));
+
+  checks.supervisionUpgrade = await run(`
+    p.selectedId = 'sensor.atelier';
+    const hass = fixture.language('en-US');
+    const live = hass.states['sensor.atelier'].attributes.live;
+    live.room_model = {status: 'active', tracking: 'tracking',
+      forecast_checks: {'1h': 12, '2h': 8, '6h': 0, '12h': 3},
+      forecast_error_c: {'1h': .2, '2h': .3, '12h': .6},
+      unchanged_temperature_error_c: {'1h': .4, '2h': .4, '12h': .5}};
+    p.hass = hass; await p.updateComplete; await v.updateComplete;
+    v.tab = 'evolution';
+    v.followNow = false;
+    v.preferSession = false;
+    v.recorderEntity = v.diagnostic.entityId;
+    const time = v.range[1] - 25;
+    const row = (time, phase) => ({time, state: 'stable', live: {}, history: {
+      temperature: {setpoint: 20, indoor: 19.75, integral_mode: 'active'},
+      control: {phase}, learning: {stage: 'monitoring', block_reason: 'TEST REASON'},
+      calibration: {state: 'idle'}, power: {applied_percent: 32},
+    }});
+    v.recorder = [row(time - 40, 'Learning'), row(time - 30, null), row(time, 'Stable')];
+    await v.updateComplete;
+    const timeline = root.querySelector('.state-timeline');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const bounds = node => node.getBoundingClientRect();
+    const plotBounds = bounds(timeline.parentElement.plot.over);
+    const laneBounds = bounds(timeline.querySelector('svg'));
+    const aligned = Math.abs(plotBounds.left - laneBounds.left) < 2 && Math.abs(plotBounds.right - laneBounds.right) < 2;
+    const stateLanes = timeline?.querySelectorAll('.state-lane').length === 3
+      && timeline.textContent.includes('State timeline') && timeline.textContent.includes('TEST REASON');
+    const buttons = timeline.querySelectorAll('.state-publications button');
+    timeline.querySelector('details:has(.state-publications)').open = true;
+    buttons[0].click(); await v.updateComplete;
+    const inspection = v.inspection?.time === time && root.activeElement.id === 'inspection-title';
+    v.tab = 'model'; await v.updateComplete;
+    const forecast = root.querySelector('.forecast-quality');
+    const model = forecast?.querySelectorAll('tbody tr').length === 4
+      && forecast.textContent.includes('Unchanged temperature')
+      && forecast.querySelector('tbody tr:nth-child(3)').textContent.includes('—')
+      && forecast.querySelector('tbody tr:nth-child(4)').textContent.includes('0.6');
+    const overview = p.shadowRoot.querySelector('smartpi-room-comparison');
+    overview.shadowRoot.querySelector('details').open = true;
+    const rooms = [...overview.shadowRoot.querySelectorAll('tbody th > button')];
+    const roomOverview = rooms.length === 2 && overview.shadowRoot.textContent.includes('All rooms')
+      && document.documentElement.scrollWidth <= innerWidth;
+    rooms.find(button => button.textContent.includes('Salon')).click();
+    await p.updateComplete; await new Promise(resolve => setTimeout(resolve, 30));
+    const selected = v.diagnostic.entityId === 'sensor.salon' && p.shadowRoot.activeElement === v;
+    return {stateLanes: !!stateLanes, aligned, inspection, model: !!model, roomOverview, selected};
+  `);
+  assert.ok(Object.values(checks.supervisionUpgrade).every(Boolean), JSON.stringify(checks.supervisionUpgrade));
+
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(
     output + "/checks.json",

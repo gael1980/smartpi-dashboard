@@ -1,3 +1,4 @@
+import {at, num} from "../adapter";
 import {normalize, sameSampleContext, timestamp, valueAt, type Sample} from "./timeseries";
 import {tr} from "../i18n";
 
@@ -28,4 +29,22 @@ export class ComparisonTrace {
     if(segment.length)this.segments.push(segment);
     this.valid=count;
   }
+}
+
+/** The live room-model scores are rolling conditional evaluations. */
+export function roomForecastScores(live: unknown) {
+  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const error = (value: unknown) => {
+    const score = num(value);
+    return score !== null && score >= 0 ? score : null;
+  };
+  return ([1, 2, 6, 12] as const).map(hours => {
+    const horizon = `${hours}h`;
+    const checks = count(at(live, `room_model.forecast_checks.${horizon}`));
+    return {
+      hours, checks,
+      model: checks === 0 ? null : error(at(live, `room_model.forecast_error_c.${horizon}`)),
+      unchanged: checks === 0 ? null : error(at(live, `room_model.unchanged_temperature_error_c.${horizon}`)),
+    };
+  });
 }

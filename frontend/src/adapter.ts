@@ -8,7 +8,7 @@ export interface HAState {
   last_updated?: string;
   last_changed?: string;
 }
-export interface HassLike { states: Record<string, HAState>; language?: string; locale?: {language?: string}; config?: {unit_system?: {temperature?: string}} }
+export interface HassLike { states: Record<string, HAState>; language?: string; locale?: {language?: string}; config?: {unit_system?: {temperature?: string}; time_zone?: string} }
 export interface SmartPIDiagnostic {
   entityId: string;
   climateId: string | null;

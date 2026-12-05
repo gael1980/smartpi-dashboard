@@ -1,6 +1,41 @@
 # Visual diagnostics 0.3
 
 
+## Supervision · chronologie et vue par pièce
+
+La frise utilise les états publiés dans la source et la fenêtre actuelles.
+Les publications successives de même état sont reliées au plus sur dix
+minutes avec le même contexte. Un changement, une valeur absente et un
+changement de contexte coupent le segment. Les points isolés restent visibles.
+Le détail de la frise permet d’inspecter les publications d’origine.
+
+Le tableau Toutes les pièces montre les températures, consignes SmartPI,
+écarts signés, commandes, phases et motifs disponibles ainsi que l’âge des
+publications. Les mini-graphes utilisent la dernière heure de session et
+partagent des axes par unité. La consigne filtrée s’applique aux publications
+antérieures à 1.0.
+
+## Santé du modèle · qualité du modèle de pièce
+
+La vue affiche les RMSE glissantes du modèle expérimental et de la référence
+température inchangée, ainsi que les nombres de vérifications à 1 h, 2 h,
+6 h et 12 h. Ce sont les résultats du direct publiés par SmartPI 1.0.1.
+L’évaluation du modèle emploie la commande appliquée et la température
+extérieure mesurée. Les erreurs absentes ne sont pas assimilées à zéro.
+Voir le [calcul de SmartPI](https://github.com/KipK/vtherm_smartpi/blob/1.0.1/custom_components/vtherm_smartpi/smartpi/room_model/scoring.py).
+
+## Apprentissage · diagnostics publiés
+
+| Affichage | Source et périmètre |
+| --- | --- |
+| Barres A et B | Compteurs de mesures retenues et capacité publiés par SmartPI. |
+| Changements de compteur A et B | Variations observées au cours de la session. Cette plage décrit les observations du Dashboard. |
+| Périodes calmes détectées | Instantané de `live.room_model.quiet_periods` lorsqu’il est publié. Nombre de périodes, dernière période et motif optionnel. |
+
+Les diagnostics ne publient actuellement pas la plage exacte de toutes
+les mesures B retenues ni la liste des périodes calmes TAR.
+Le Dashboard n’ouvre aucun fichier interne de Home Assistant.
+
 ## Supervision · Bande morte
 
 Depuis SmartPI 0.6.7, `control.in_deadband` donne l’état à tracer en

@@ -1,80 +1,54 @@
 # SmartPI Dashboard
 
-[Documentation française](README.md) · [Changelog (French)](CHANGELOG.md) · [Marketplace preparation (French)](docs/MARKETPLACE.md)
+A native Home Assistant sidebar panel for monitoring each SmartPI thermostat, inspecting published diagnostics and following model learning.
 
-A native Home Assistant sidebar panel for SmartPI diagnostics, learning progress,
-Recorder charts and explicit temperature/preset selection.
+[Guide français](README.md) · [Latest release and installation ZIP](https://github.com/gael1980/smartpi-dashboard/releases/latest) · [Changelog](CHANGELOG.md)
 
-## Compatibility and language
+## Compatibility
 
-The panel supports SmartPI 1.0 and earlier releases that publish diagnostics
-with `schema_version: 2` and both `live` and `history` blocks. The interface follows
-your Home Assistant profile language. French and English are available. Other
-languages use the English interface with their own regional formats.
+- **Home Assistant 2026.11.0 or later** and an administrator account to open the panel.
+- SmartPI **1.0, including 1.0.1**, and older releases that publish Diagnostics schema 2 with `live` and `history` blocks.
+- French and English follow the Home Assistant profile language. Other languages use the English interface with the profile’s regional formats.
+- Recorder is optional. If history is unavailable, the panel offers observations from the current session.
 
-With SmartPI 1.0, the panel shows the published setpoint, anticipated temperature,
-P/I terms, response model and the states of the new calibration and learning
-pulses. Hydronic heating and room model diagnostics appear when SmartPI publishes
-them. The Thermal Twin, ETA and FF2/FF3 details remain available for publications
-from earlier versions that include them.
+With SmartPI 1.0, the panel displays the published setpoint, anticipated temperature, P/I terms, outdoor feedforward, emitter response and pulse calibration when available. Filtered setpoint, FF2/FF3 and Thermal Twin details remain available for older publications that contain them.
+
+## Views
+
+| View | What it shows |
+| --- | --- |
+| **All rooms** | Temperature, SmartPI setpoint, signed deviation, applied command, phase or reason, and report age. Charts of the last hour share a scale for rooms with the same unit. |
+| **Supervision** | Temperature, setpoint, deviation and command. The state timeline opens individual reports. The **Deadband** section shows the published state and heating near-band thresholds when available in the same observation. |
+| **Live regulation** | Control diagram, command chain, PI and feedforward contributions. The requested and applied outputs can be compared over the selected history window. Command output is a percentage. |
+| **Model health** | A/B coefficients, response delays and published confidence. The experimental room model is compared with an unchanged-temperature baseline at 1 h, 2 h, 6 h and 12 h, with the published number of checks. |
+| **Learning** | Retained A and B measurements and their published capacity, usually 31 per coefficient. Dates under the bars refer to counter changes observed during the current session. The quiet-period count and latest period appear when SmartPI publishes them. |
+
+## Data sources
+
+The panel uses SmartPI diagnostics published in Home Assistant. `attributes.live` contains the current report, and `attributes.history` provides the fields read through the official Recorder command. Session observations and Recorder history stay separate. Missing data are shown as gaps.
+
+**The dashboard does not read or modify internal `.storage` files.** Showing the exact date range of retained B measurements and the full quiet-period history requires SmartPI to publish those values.
+
+Temperature and preset changes require an explicit click on **Apply** and target only the thermostat linked to the diagnostics. SmartPI manages regulation and calibration. Home Assistant or your existing scheduler manages schedules.
+
+[Chart sources and limitations](VISUAL_DIAGNOSTICS.md) · [Measurement methods](docs/MEASUREMENT_METHODS.md)
 
 ## Preview
 
-All screenshots use synthetic demonstration data. The following overview shows version 0.4.0.
-Named presets, raw and filtered targets, and a proportional applied-command fill
-remain distinct. The fill represents a control percentage, not measured watts.
+These screenshots show earlier versions with synthetic data.
 
-![Thermostat presets, targets and applied commands](docs/images/thermostats.png)
+![Thermostat tiles and applied commands](docs/images/thermostats.png)
 
-[Dark mobile overview](docs/images/thermostats-mobile.png) · [Supervision and dated chart values](docs/images/supervision.png)
-
-The A and B progress bars stay visible during monitoring. Additional details can
-be expanded on SmartPI 0.6.
-
-![Compact model monitoring](docs/images/surveillance-modele.png)
-
-Timestamped historical replay and session room comparison remain available. [Methods and limits (French)](docs/MEASUREMENT_METHODS.md).
-
-## Requirements
-
-- Home Assistant **2026.11.0 or newer** and an administrator account.
-- SmartPI already installed, with Diagnostics sensors exposing schema version 2,
-  `live` and `history`. This dashboard does not replace your thermostat integration.
-- Recorder is optional. Session observations remain separate from Recorder data.
+[Mobile preview](docs/images/thermostats-mobile.png) · [Supervision](docs/images/supervision.png) · [Control diagram](docs/images/regulation-boucle.png)
 
 ## Installation
 
 [![Open the repository in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=gael1980&repository=smartpi-dashboard&category=integration)
 
-Add `gael1980/smartpi-dashboard` as a custom **Integration** repository under
-**Settings → Marketplace**, then download it. After installation, add
-**SmartPI Dashboard** in **Settings → Devices & services → Add integration**.
-Open the sidebar panel as an administrator. Updates to a loaded custom integration
-require a Home Assistant restart.
+Add `gael1980/smartpi-dashboard` as a custom **Integration** repository under **Settings → Marketplace**, then download it. Marketplace checks periodically for published updates.
 
-Published versions are available as [GitHub releases](https://github.com/gael1980/smartpi-dashboard/releases).
-Marketplace can discover published updates for users who have installed this custom
-repository. Discovery is periodic, not immediate. The repository is not included
-in the default catalog. Home Assistant 2026.11.0 or newer is required.
+For a **manual installation**, download `smartpi_dashboard.zip` from the [latest release](https://github.com/gael1980/smartpi-dashboard/releases/latest) and extract the `smartpi_dashboard` folder into `config/custom_components/`.
 
-For manual installation, build with `npm ci && npm run build` in `frontend/`
-(Node.js 22+), copy the complete `custom_components/smartpi_dashboard/` folder into
-Home Assistant's `config/custom_components/`, then restart. Keep the backend and
-compiled frontend from the same version. Back up Home Assistant before updating.
+Restart Home Assistant after installing or updating. On first installation, add **SmartPI Dashboard** under **Settings → Devices & services → Add integration**, then open the sidebar panel. Back up Home Assistant before updating.
 
-## Behavior and local data
-
-Selections are previews until **Apply**. Only the linked thermostat's temperature
-or preset can be changed. Schedules remain managed by your existing scheduler;
-there are no automatic PI adjustments or calibration actions.
-
-With SmartPI 0.6, the thermal journey explains FF-led maintenance heating when supported by the
-published signals. Recent, reliable Twin step outputs appear beside the command
-with a dotted marker; unavailable ETA values have a brief explanation.
-
-The Twin ETA is shown only when available, reliable and recent. It is a published
-best-case estimate, not a guarantee of arrival time.
-
-Comfort bookmarks, trials, receipts and Twin notebooks, including their background collection and storage API, have been removed. The explicit temperature/preset controls remain. Any existing Home Assistant notebook file is untouched and is no longer read or written.
-
-Licensed under [MIT](LICENSE); bundled library notices are included in the component.
+[Build and validation instructions](README.md#développement) · [MIT license](LICENSE) · [Bundled library notices](custom_components/smartpi_dashboard/frontend/THIRD_PARTY_NOTICES.md)

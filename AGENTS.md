@@ -44,12 +44,10 @@ Source du schéma : https://github.com/KipK/vtherm_smartpi/blob/master/custom_co
 - Lecture réseau frontend : `services/history.ts`, commande officielle
   `history/history_during_period` via la session authentifiée `hass.callWS`.
   Les deux seules écritures autorisées sont isolées dans `services/climate.ts`
-  selon l’exception ci-dessus. L’exception d’observatoire personnel demandée le
-  11 novembre 2026 autorise `services/observatory.ts` à appeler uniquement
-  `smartpi_dashboard/observatory` pour les métadonnées locales. Son API est admin
-  et sa liste d’actions fermée. Le backend observe les états publiés et conserve
-  un Store HA natif borné ; aucun appel de service ni état de régulation écrit.
-  Aucun token externe, autre service ou abonnement frontend supplémentaire.
+  selon l’exception ci-dessus. Les vues d’apprentissage utilisent les
+  diagnostics publiés par SmartPI et l’historique officiel Recorder.
+  Aucun accès direct aux fichiers internes de `.storage`, aucun token externe,
+  service de lecture personnalisé ou abonnement frontend supplémentaire.
 - Toujours lire les sources SmartPI actuelles avant de modifier une relation du
   schéma ; mettre à jour la matrice de `VISUAL_DIAGNOSTICS.md` et les tests.
   Vérifier notamment erreur P filtrée / erreur I brute, FF runtime sans FF3 en
@@ -108,8 +106,7 @@ ou d'accessibilité à partir de la seule utilisation d'une skill.
   local reproductible si une installation sans push est explicitement demandée), puis vérifier
   la version servie et le chargement du panneau. En cas d’échec, conserver une
   voie de restauration. Limiter les écritures à `custom_components/smartpi_dashboard/`
-  et à sa sauvegarde ; l’observatoire peut conserver son seul Store natif
-  `.storage/smartpi_dashboard.observatory`. Recharger ou redémarrer uniquement si nécessaire pour
+  et à sa sauvegarde. Recharger ou redémarrer uniquement si nécessaire pour
   l’installation autorisée. Aucune action de régulation n’en découle.
 - Conserver les coordonnées de l’instance et les preuves privées dans le
   workspace local, jamais dans le dépôt. Ne pas conserver de secrets.

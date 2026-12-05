@@ -201,7 +201,7 @@ export class SmartPIDashboardPanel extends LitElement {
     const target = num(at(d.live, "learning.history_target"));
     if (target === null || target <= 0) return nothing;
     const samples = this.sessionHistory.get(d.entityId);
-    const date = dateTimeFormat({day: "2-digit", month: "2-digit", year: "2-digit"});
+    const date = dateTimeFormat({day: "2-digit", month: "2-digit", year: "2-digit", timeZone: this.hass?.config?.time_zone});
     const progress = (["a", "b"] as const).map(key => {
       const count = num(at(d.live, `learning.emea_samples_${key}`));
       if (count === null || count < 0) return nothing;
@@ -315,7 +315,7 @@ export class SmartPIDashboardPanel extends LitElement {
             <details class="learning-details"><summary>${tr("Mesures, fiabilité et motifs")} <span class="chevron" aria-hidden="true">⌄</span></summary>${learningDetails}</details>` : learningDetails}
         </section>` : nothing}
       </section>
-      <smartpi-visual-diagnostics .hass=${this.hass} .diagnostic=${d} .session=${this.sessionHistory.get(d.entityId)}></smartpi-visual-diagnostics>
+      <smartpi-visual-diagnostics tabindex="-1" .hass=${this.hass} .diagnostic=${d} .session=${this.sessionHistory.get(d.entityId)}></smartpi-visual-diagnostics>
       <details class="surface technical"><summary>${tr("Diagnostics techniques complets")}</summary>
       <section><h3>${tr("Comprendre la situation")}</h3><ul>${notes.map(s=>html`<li>${s}</li>`)}</ul></section>
       <div class="subhead"><h2>${tr("Diagnostics techniques")}</h2><span class="muted small">${tr("Déplier pour comprendre les détails")}</span></div>
@@ -359,9 +359,39 @@ export class SmartPIDashboardPanel extends LitElement {
     </button>`;
   }
 
+  private comparisonRoom(d: SmartPIDiagnostic) {
+    const phase = at(d.live, "control.phase");
+    const reason = at(d.live, "learning.block_reason");
+    const applied = num(at(d.live, "power.applied_percent"));
+    return {
+      id: d.entityId, name: d.name, unit: d.temperatureUnit ?? null,
+      samples: this.sessionHistory.get(d.entityId),
+      reading: {
+        indoor: num(at(d.live, "temperature.indoor")),
+        setpoint: num(at(d.live, setpointPath(d))),
+        applied: applied !== null && applied >= 0 && applied <= 100 ? applied : null,
+        phase: d.available ? typeof phase === "string" && phase.trim() ? phase : null : tr("Diagnostic indisponible"),
+        reason: d.available && typeof reason === "string" && reason.trim() ? reason : null,
+        published: d.available ? timestamp(d.lastUpdated) : null,
+      },
+    };
+  }
+
+  private async openRoom(id: string) {
+    this.selectedId = id;
+    await this.updateComplete;
+    const diagnostics = this.renderRoot.querySelector<HTMLElement>("smartpi-visual-diagnostics");
+    diagnostics?.focus({preventScroll: true});
+    diagnostics?.scrollIntoView({block: "start"});
+  }
+
+  private selectedDiagnostic(list: SmartPIDiagnostic[]) {
+    return list.find(d => d.entityId === this.selectedId) ?? list[0];
+  }
+
   render() {
     const list=discover(this.hass);
-    const selected=list.find(d=>d.entityId===this.selectedId)??list[0];
+    const selected=this.selectedDiagnostic(list);
     return html`<div class="header"><ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
        <div class="head-text"><h1>SmartPI Dashboard</h1><span>${tr("Comprendre la régulation thermique")}</span></div>
        <span class="tag readonly">${tr("Température & supervision")}</span></div>
@@ -371,7 +401,9 @@ export class SmartPIDashboardPanel extends LitElement {
         ${list.length===0 ? html`<section class="surface empty"><h3>${tr("Aucun diagnostic SmartPI v2 détecté")}</h3>
           <p>${tr("Rechercher les capteurs sensor.* dotés de schema_version=2 et des objets live/history dans les outils de développement de Home Assistant.")}</p></section>`:
           html`<div class="tiles">${list.map(d => this.thermostatTile(d, selected?.entityId === d.entityId))}</div>
-          <smartpi-room-comparison .rooms=${list.map(d=>({id:d.entityId,name:d.name,unit:new ThermalJourney(this.hass,d).unit,samples:this.sessionHistory.get(d.entityId)}))} .end=${Date.now()/1000}></smartpi-room-comparison>
+          <smartpi-room-comparison .rooms=${list.map(d => this.comparisonRoom(d))}
+            .end=${Date.now()/1000} .selected=${selected?.entityId ?? ""}
+            @select-room=${(event: CustomEvent<string>) => void this.openRoom(event.detail)}></smartpi-room-comparison>
           ${selected?this.showDiagnostic(selected):nothing}`}
         <footer>${tr("Source : capteurs SmartPI Diagnostics v2 · Réglage de température et de preset sur sélection explicite")}</footer>
       </main>`;

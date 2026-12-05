@@ -25,3 +25,33 @@ test('archived unknown unit and native Fahrenheit never acquire current Celsius 
  assert.ok(fahrenheit.some(b=>b.value.includes('°F')));
  assert.ok(!fahrenheit.some(b=>b.value.includes('°C')));
 });
+
+import {stateSegments} from '../.build-tests/utils/timeseries.mjs';
+import {roomForecastScores} from '../.build-tests/utils/evidence.mjs';
+
+test('state timeline links equal states only in the same context and preserves missing publication gaps', () => {
+  const sample = (time, phase, extra = {}) => ({
+    time, state: 'stable', context: 'heat', history: {control: {phase}},
+    live: {control: {phase: 'live fallback'}}, ...extra,
+  });
+  assert.deepEqual(stateSegments([
+    sample(60, 'Learning'), sample(120, 'Learning'), sample(180, null),
+    sample(240, 'Learning'), sample(1000, 'Learning'), sample(1060, 'Learning', {context: 'cool'}),
+    sample(1120, 'Stable', {context: 'cool'}), sample(1180, undefined, {context: 'cool'}),
+  ], 'control.phase'), [
+    {label:'Learning', start:60, end:120}, {label:'Learning', start:240, end:240},
+    {label:'Learning', start:1000, end:1000}, {label:'Learning', start:1060, end:1060},
+    {label:'Stable', start:1120, end:1120}, {label:'live fallback', start:1180, end:1180},
+  ]);
+});
+
+test('room model scores preserve perfect predictions, exclude invalid values and handle missing horizons', () => {
+  assert.deepEqual(roomForecastScores({room_model: {
+    forecast_checks: {'1h': 9, '2h': 0, '6h': 3, '12h': -1},
+    forecast_error_c: {'1h': 0, '2h': 2, '6h': -1, '12h': NaN},
+    unchanged_temperature_error_c: {'1h': .4, '2h': 3, '6h': .2},
+  }}), [
+    {hours:1, checks:9, model:0, unchanged:.4}, {hours:2, checks:0, model:null, unchanged:null},
+    {hours:6, checks:3, model:null, unchanged:.2}, {hours:12, checks:null, model:null, unchanged:null},
+  ]);
+});

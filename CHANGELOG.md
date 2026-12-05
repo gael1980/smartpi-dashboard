@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — Supervision par pièce et qualité du modèle
+
+- Tableau **Toutes les pièces** avec mesures, consigne, écart, commande, état et âge de publication.
+- Frise des états synchronisée avec la température dans **Supervision**, avec inspection de chaque publication.
+- Comparaison du modèle de pièce à la référence température inchangée à 1 h, 2 h, 6 h et 12 h selon les diagnostics disponibles.
+- Résumé des périodes calmes et barres A/B à partir des diagnostics publiés. Le Dashboard utilise l’historique officiel Recorder et les observations de session.
+
 ## 0.6.0 — compatibilité SmartPI 1.0 et interface bilingue
 
 - Lecture des diagnostics SmartPI 1.0 et des versions antérieures de schéma 2, y compris dans une fenêtre Recorder couvrant la migration.

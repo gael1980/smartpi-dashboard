@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, svg, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import {
   display,
@@ -12,7 +12,8 @@ import {
   type SmartPIDiagnostic,
 } from "../adapter";
 import { readHistory, type HistoryConnection } from "../services/history";
-import { RecorderFormatError, usable, learningMarks, observedEvents, observedTracking, timestamp, valueAt, archivedUnit, compatibleSampleUnits, type LearningMark, type Sample } from "../utils/timeseries";
+import { RecorderFormatError, usable, learningMarks, observedEvents, observedTracking, stateSegments, timestamp, valueAt, archivedUnit, compatibleSampleUnits, type LearningMark, type Sample } from "../utils/timeseries";
+import { roomForecastScores } from "../utils/evidence";
 import { ControlPresentation } from "../utils/control";
 import "./time-chart";
 import {archivedDiagnostic} from "../utils/archived-diagnostic";
@@ -20,7 +21,7 @@ import "./control-diagram";
 import "./command-chain";
 import "./diagnostic-projection";
 import type { Curve, TimeChart } from "./time-chart";
-import {tr, N_, numberFormat, perLanguage, locale} from "../i18n";
+import {dateTimeFormat, tr, N_, numberFormat, perLanguage, locale} from "../i18n";
 // Curve labels are translated once per language; identities stay stable for comparisons.
 const curveSets = perLanguage(() => {
   const temp: Curve[] = [
@@ -414,6 +415,111 @@ export class VisualDiagnostics extends LitElement {
         </button>
       </aside>`;
   }
+  private renderStateTimeline(samples: Sample[], fromRecorder: boolean, selectedTime?: number) {
+    const lanes = [
+      {label: tr("Phase de régulation"), segments: stateSegments(samples, "control.phase")},
+      {label: tr("État de l’intégrale"), segments: stateSegments(samples, "temperature.integral_mode")},
+      {label: tr("Apprentissage et calibration"), segments: stateSegments(samples, "learning.stage", "learning.block_reason", "calibration.state")},
+    ];
+    const [start, end] = this.range;
+    if (!lanes.some(lane => lane.segments.length)) return nothing;
+    const x = (time: number) => 1000 * (time - start) / (end - start);
+    const date = dateTimeFormat({dateStyle: "short", timeStyle: "medium"});
+    const palette = ["#2985bc", "#30917d", "#a46bc5", "#b87635", "#ae556e"];
+    const changes = lanes.flatMap(lane => lane.segments.map(segment => ({lane: lane.label, ...segment})))
+      .sort((a, b) => b.start - a.start).slice(0, 60);
+    return html`<section class="state-timeline" slot="context-bars">
+      <h3>${tr("Chronologie des états")}</h3>
+      <p class="foot">${fromRecorder ? "Recorder" : "Session"} · ${tr("Les traits relient deux publications du même état à 10 min d’intervalle au plus. Les espaces vides signalent un intervalle sans état établi.")}</p>
+      ${lanes.filter(lane => lane.segments.length).map(lane => {
+        const paths = new Map<string, string>();
+        for (const segment of lane.segments) {
+          const left = Math.min(998, Math.max(0, x(segment.start)));
+          const right = Math.min(1000, Math.max(left + 2, x(segment.end)));
+          paths.set(segment.label, (paths.get(segment.label) ?? "") + `M${left.toFixed(2)},9H${right.toFixed(2)}`);
+        }
+        return html`<div class="state-lane">
+          <strong>${lane.label}</strong>
+          <svg viewBox="0 0 1000 18" preserveAspectRatio="none" aria-hidden="true"
+            @click=${(event: MouseEvent) => {
+              const bounds = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
+              if (!bounds.width) return;
+              const time = start + (end - start) * (event.clientX - bounds.left) / bounds.width;
+              const segment = lane.segments.find(segment => segment.start <= time && time <= segment.end);
+              if (segment) void this.inspectEvent(segment.start);
+              else {
+                const near = lane.segments.find(segment => Math.abs(x(segment.start) - x(time)) < 1000 * 4 / bounds.width);
+                if (near) void this.inspectEvent(near.start);
+              }
+            }}>
+            ${[...paths].map(([label, path], index) => svg`<path d=${path} stroke=${palette[index % palette.length]} stroke-width="12"><title>${label}</title></path>`)}
+            ${selectedTime === undefined ? nothing : svg`<line x1=${x(selectedTime)} x2=${x(selectedTime)} y1="0" y2="18" stroke="currentColor" vector-effect="non-scaling-stroke" />`}
+          </svg>
+          <div class="state-legend">${[...paths.keys()].map((label, index) => html`<span><i style=${"background:" + palette[index % palette.length]} aria-hidden="true"></i>${label}</span>`)}</div>
+        </div>`;
+      })}
+      ${changes.length ? html`<details><summary>${tr("Publications de la frise ({0} dernières au maximum)", 60)}</summary>
+        <ul class="state-publications">${changes.map(change => html`<li>
+          <button type="button" aria-pressed=${selectedTime === change.start} @click=${() => void this.inspectEvent(change.start)}>
+            ${date.format(change.start * 1000)} · ${change.lane} · ${change.label}
+          </button>
+        </li>`)}</ul>
+      </details>` : nothing}
+    </section>`;
+  }
+
+  private renderForecastQuality(d: SmartPIDiagnostic) {
+    const scores = roomForecastScores(d.live);
+    const max = Math.max(0, ...scores.map(score => Math.max(score.model ?? 0, score.unchanged ?? 0)));
+    const hasErrors = scores.some(score => score.model !== null || score.unchanged !== null);
+    const formatted = (n: number | null) => n === null ? "—" : display(n, " °C", 3);
+    return html`<section class="pane forecast-quality">
+      <h3>${tr("Qualité du modèle de pièce")}</h3>
+      <p class="foot">${tr("Instantané SmartPI · erreurs quadratiques moyennes glissantes (RMSE).")}</p>
+      ${hasErrors ? html`<div class="forecast-wrap" tabindex="0" role="region" aria-label=${tr("Qualité du modèle de pièce")}>
+        <table>
+          <thead><tr>
+            <th scope="col">${tr("Horizon")}</th><th scope="col">${tr("Modèle de pièce")}</th>
+            <th scope="col">${tr("Température inchangée")}</th><th scope="col">${tr("Vérifications")}</th>
+            <th scope="col">${tr("Échelle commune · 0 à {0}", formatted(max))}</th>
+          </tr></thead>
+          <tbody>${scores.map(score => html`<tr>
+            <th scope="row">${score.hours} h</th>
+            <td>${formatted(score.model)}</td><td>${formatted(score.unchanged)}</td>
+            <td>${score.checks === null ? "—" : display(score.checks, "", 0)}</td>
+            <td><svg viewBox="0 0 124 22" aria-hidden="true">
+              <path d="M5 11H119" stroke="var(--divider-color)"/>
+              ${score.model === null ? nothing : svg`<circle cx=${5 + 114 * score.model / (max || 1)} cy="7" r="4" fill="#3288c5"/>`}
+              ${score.unchanged === null ? nothing : svg`<rect x=${2 + 114 * score.unchanged / (max || 1)} y="13" width="6" height="6" fill="#c07339"/>`}
+            </svg></td>
+          </tr>`)}</tbody>
+        </table>
+        <p class="foot">${tr("Point bleu : modèle de pièce. Carré orange : température inchangée.")}</p>
+      </div>` : html`<p>${tr("SmartPI n’a pas encore publié de valeurs d’erreur pour le modèle de pièce.")}</p>`}
+      <p class="foot">${tr("Le modèle est évalué avec la commande appliquée et la température extérieure mesurée. La référence conserve la température de départ. Le modèle de pièce est expérimental et sert à l’observation.")}</p>
+    </section>`;
+  }
+
+  private renderQuietPeriods(d: SmartPIDiagnostic) {
+    const periods = at(d.live, "room_model.quiet_periods");
+    if (!d.available || !record(periods)) return nothing;
+    const count = typeof periods.count === "number" && Number.isSafeInteger(periods.count) && periods.count >= 0
+      ? periods.count : null;
+    const start = timestamp(at(periods, "last.start")), end = timestamp(at(periods, "last.end"));
+    const last = start !== null && end !== null && start < end ? {start, end} : null;
+    const reason = typeof periods.reason === "string" && periods.reason.trim() ? periods.reason : null;
+    if (count === null && last === null && reason === null) return nothing;
+    const date = dateTimeFormat({dateStyle: "short", timeStyle: "short", timeZone: this.hass?.config?.time_zone});
+    const label = (time: number) => date.format(time * 1000);
+    return html`<section class="pane quiet-periods">
+      <h3>${tr("Périodes calmes détectées")}</h3>
+      <p class="foot">${tr("Dernier diagnostic publié par SmartPI.")}</p>
+      ${count !== null ? html`<p>${tr("Périodes calmes recensées : {0}", display(count, "", 0))}</p>` : nothing}
+      ${last ? html`<p>${tr("Dernière période calme du {0} au {1}", label(last.start), label(last.end))}</p>` : nothing}
+      ${reason ? html`<p class="foot">${reason}</p>` : nothing}
+    </section>`;
+  }
+
   render() {
     const {temp, learningTemp, power} = curveSets();
     const d = this.diagnostic;
@@ -475,7 +581,15 @@ export class VisualDiagnostics extends LitElement {
               this.range = e.detail;
             }
           }}
-        ></smartpi-time-chart>
+          @plot-layout=${(event: CustomEvent<{left: number; right: number}>) => {
+            if (supervision && curves === temperatureCurves) {
+              const style = (event.currentTarget as HTMLElement).style;
+              style.setProperty("--state-plot-left", `${Math.max(0, event.detail.left)}px`);
+              style.setProperty("--state-plot-right", `${Math.max(0, event.detail.right)}px`);
+            }
+          }}>
+          ${supervision && curves === temperatureCurves ? this.renderStateTimeline(samples, fromRecorder, selected?.time) : nothing}
+        </smartpi-time-chart>
       </section>`;
     const bandSnapshot = this.deadbandOpen && selected ? archivedDiagnostic(d, selected) : d;
     const bandLive = bandSnapshot.live;
@@ -725,6 +839,7 @@ export class VisualDiagnostics extends LitElement {
                     <button type="button" @click=${() => { this.preferSession = true; this.inspection = undefined; }}>
                       ${tr("Observer les prochains apprentissages en session")}</button></p>` : nothing}
                 ${chart(temperatureHeading, learningCurves)}
+                ${this.renderQuietPeriods(d)}
                 ${chart(tr("Activité du régulateur · commande appliquée"), [power[0]], true)}
                 <p class="foot">${tr("En mode chauffage, une commande positive correspond à une chauffe commandée, zéro à un arrêt de commande. La température peut encore monter après l’arrêt. La commande est exprimée en pourcentage.")}</p>
                 ${samples.some((sample) => at(sample.live, "learning.emea_samples_a") !== undefined || at(sample.live, "learning.emea_samples_b") !== undefined)
@@ -810,7 +925,7 @@ export class VisualDiagnostics extends LitElement {
                   ${liveMetric(tr("État"), "room_model.status")}
                   ${liveMetric(tr("Suivi du modèle de pièce"), "room_model.tracking")}
                 </div>
-              </section>` : nothing}` : html`<section class="pane">
+              </section>${this.renderForecastQuality(d)}` : nothing}` : html`<section class="pane">
                 <h3>${tr("Temps morts · instantané")}</h3>
                 <div class="metrics">
                   ${liveMetric(tr("Temps mort en chauffe"), "model.deadtime_heat_s", " s", "model.deadtime_heat_reliable")}
@@ -886,6 +1001,24 @@ export class VisualDiagnostics extends LitElement {
     </div>`;
   }
   static styles = css`
+    .forecast-wrap { max-width: 100%; overflow-x: auto; }
+    .forecast-wrap table { border-collapse: collapse; width: 100%; min-width: 470px; font-size: .88em; }
+    .forecast-wrap th, .forecast-wrap td { padding: 6px 8px; text-align: start; border-bottom: 1px solid var(--divider-color); }
+    .forecast-wrap svg { display: block; width: 124px; height: 22px; }
+    .state-timeline { display: grid; gap: 8px; margin-block: 10px 14px; }
+    .state-timeline h3, .state-timeline p { margin: 0; }
+    .state-lane { display: grid; gap: 5px; min-width: 0; }
+    .state-lane svg {
+      width: calc(100% - var(--state-plot-left, 0px) - var(--state-plot-right, 0px));
+      margin-left: var(--state-plot-left, 0px); height: 18px;
+      background: var(--divider-color); border-radius: 3px;
+    }
+    .state-lane svg path { cursor: pointer; }
+    .state-legend { display: flex; gap: 5px 13px; flex-wrap: wrap; font-size: .83em; overflow-wrap: anywhere; }
+    .state-legend i { display: inline-block; width: .65em; height: .65em; margin-inline-end: .4em; border-radius: 2px; }
+    .state-publications { display: grid; gap: 4px; padding-inline-start: 1.1em; }
+    .state-publications button { max-width: 100%; text-align: start; overflow-wrap: anywhere; }
+
     .replay-bar{grid-column:1/-1;border:2px solid var(--primary-color);border-radius:8px;padding:14px;margin:10px;color:var(--primary-text-color)}
     .replay-bar label{display:block;font-size:13px;margin:12px 0}.replay-bar input{display:block;width:100%;min-height:44px;accent-color:var(--primary-color)}
     .replay-bar button{min-height:44px}.replay-bar p,.quality-panel p{font-size:12px;line-height:1.5}.quality-panel summary{cursor:pointer;min-height:44px;padding-top:12px}
