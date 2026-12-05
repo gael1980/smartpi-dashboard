@@ -156,3 +156,39 @@ test("observed learning dates are separate by coefficient and stop at resets", (
   assert.equal(learningObservationRange([...reset, sample(7, 1, 1, 1, "cool")], "a"), null);
   assert.equal(learningObservationRange([...reset, sample(7, 1, 1, 1, "heat", "unavailable")], "b"), null);
 });
+
+test("deadband plots archived facts without substituting near-band entry thresholds", () => {
+  const recorder = {
+    time: 10, state: "stable", history: {temperature: {setpoint: 20, indoor: 19.75}}, live: {},
+  };
+  assert.equal(valueAt(recorder, "band.deviation"), .25);
+  for (const path of ["band.state", "band.filtered", "band.below", "band.above"]) {
+    assert.equal(valueAt(recorder, path), null);
+  }
+
+  const live = {
+    temperature: {setpoint: 20, indoor: 19.75},
+    control: {mode: "smartpi", in_deadband: false},
+    model: {tau_reliable: true},
+    analysis: {control: {error_filtered: .1, near_band_below_deg: .2, near_band_above_deg: .08}},
+  };
+  const heating = {...recorder, hvacMode: "heat", live};
+  assert.equal(valueAt(heating, "band.state"), 0);
+  assert.equal(valueAt(heating, "band.filtered"), .1);
+  assert.equal(valueAt(heating, "band.below"), .2);
+  assert.equal(valueAt(heating, "band.above"), -.08);
+  assert.equal(valueAt({...heating, hvacMode: undefined}, "band.below"), null);
+  assert.equal(valueAt({...heating, hvacMode: "cool"}, "band.below"), null);
+  assert.equal(valueAt({...heating, hvacMode: "cool"}, "band.filtered"), -.1);
+  assert.equal(valueAt({...heating, live: {...live, model: {tau_reliable: false}}}, "band.below"), null);
+  assert.equal(valueAt({...heating, live: {...live, learning: {start: {pulse: "full power"}}}}, "band.state"), null);
+  assert.equal(valueAt({...heating, history: {temperature: {setpoint: null, indoor: 19.75}}}, "band.deviation"), null);
+
+  const legacySample = {...heating, history: legacy.history, live: {
+    temperature: {error: .25}, control: {mode: "smartpi", in_deadband: true},
+  }};
+  assert.equal(valueAt(legacySample, "band.deviation"), .25);
+  assert.equal(valueAt({...legacySample, hvacMode: "cool"}, "band.deviation"), -.25);
+  assert.equal(valueAt(legacySample, "band.state"), 1);
+  assert.equal(valueAt({...legacySample, live: {...legacySample.live, calibration: {state: "HeatUp"}}}, "band.state"), null);
+});

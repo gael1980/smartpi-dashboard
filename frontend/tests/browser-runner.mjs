@@ -1224,6 +1224,44 @@ try {
   `);
   assert.ok(Object.values(checks.learningBarsAndLocales).every(Boolean), JSON.stringify(checks.learningBarsAndLocales));
 
+  checks.deadband = await run(`
+    p.hass = fixture.language('en-US'); await p.updateComplete;
+    v.tab = 'evolution';
+    v.preferSession = true;
+    v.inspection = undefined;
+    const time = v.range[1] - 25;
+    const history = {temperature: {setpoint: 20, indoor: 19.75}};
+    const sample = (time, inside) => ({
+      time, state: 'stable', hvacMode: 'heat', unit: '°C', history,
+      live: {control: {mode: 'smartpi', in_deadband: inside},
+        model: {tau_reliable: true},
+        analysis: {control: {error_filtered: .1, near_band_below_deg: .2, near_band_above_deg: .08}}},
+    });
+    v.session = [sample(time - 10, false), sample(time, true)];
+    await v.updateComplete;
+    const wrap = root.querySelector('.deadband');
+    const lazy = wrap.querySelectorAll('smartpi-time-chart').length === 0;
+    wrap.open = true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await v.updateComplete;
+    const charts = () => [...wrap.querySelectorAll('smartpi-time-chart')];
+    const [state, deviations] = charts();
+    const session = state.heading === 'Published deadband state' && state.curves[0].states[1] === 'Inside deadband'
+      && state.shadowRoot.querySelector('.publication-values').textContent.includes('Inside deadband')
+      && state.plot.data[1].join(',') === '0,1'
+      && deviations.curves.map(c => c.path).join(',') === 'band.deviation,band.filtered,band.below,band.above'
+      && deviations.plot.data[3][0] === .2 && deviations.plot.data[4][0] === -.08;
+    v.preferSession = false;
+    v.recorderEntity = v.diagnostic.entityId;
+    v.recorder = [{time, state: 'stable', history, live: {}}];
+    await v.updateComplete;
+    const recorder = charts().length === 1 && charts()[0].heading === 'Deviations around setpoint'
+      && wrap.textContent.includes('This window has no recorded deadband state.')
+      && wrap.querySelector('button').textContent.includes('Observe deadband in this session');
+    return {lazy, session, recorder};
+  `);
+  assert.ok(Object.values(checks.deadband).every(Boolean), JSON.stringify(checks.deadband));
+
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(
     output + "/checks.json",

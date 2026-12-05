@@ -12,12 +12,14 @@
 
 - Les barres A et B utilisent les mesures conservées et l’objectif publié, y compris pendant la surveillance. Sous chaque barre, les dates suivent la langue de Home Assistant quand un changement de compteur a été observé en session.
 
+- Le volet Bande morte dans Supervision trace l’état publié et l’écart à la consigne. Les seuils de bande proche en chauffe sont affichés lorsqu’ils figurent dans les observations. L’option P de SmartPI 1.0.1 est affichée quand elle est publiée.
+
 ### Simplification
 
 - Suppression de l’observatoire personnel, souvenirs/favoris, essais, reçus et carnet Twin, de leurs historiques, bilans et barres de suspension ; retrait de l’API de métadonnées et de la collecte/du Store backend.
 - Conservation des diagnostics et de leurs séries Recorder, de la session bornée et du réglage explicite de température/preset.
 - Projection historique commune pour l’inspecteur et le schéma ; explication des champs non archivés par Recorder. Aucune valeur passée substituée à une valeur actuelle absente.
-- Aucun effacement du fichier historique existant sur HA ; développement local sans déploiement.
+- Conservation du fichier historique existant sur Home Assistant.
 
 ## 0.5.0 — 2026-11-15 — Fiabilité et explications SmartPI
 

@@ -1,5 +1,29 @@
 # Visual diagnostics 0.3
 
+
+## Supervision · Bande morte
+
+Depuis SmartPI 0.6.7, `control.in_deadband` donne l’état à tracer en
+paliers, avec des trous lors des états absents et des chemins directs.
+L’écart brut est la consigne moins la température intérieure, calculé sur
+une même publication à partir de 1.0, et issu de l’erreur publiée orientée
+par le mode sur les versions antérieures. L’écart filtré de la bande proche
+est affiché quand le mode de l’observation est connu. Les seuils de bande
+proche représentent l’entrée en chauffe, avec seuil positif sous la consigne
+et négatif au-dessus, quand le mode et une constante de temps fiable sont
+publiés dans la même observation.
+
+| Signal | SmartPI 0.6.7 et 1.0.0 | SmartPI 1.0.1 |
+| --- | --- | --- |
+| Bande morte numérique | Seuils d’entrée et de sortie absents du schéma 2 | Idem |
+| État de la bande morte et de la bande proche | Direct, historique si le direct a été archivé | Idem |
+| Contribution proportionnelle en bande morte | Diagnostic selon les champs publiés | Option et mode proportionnel affichés s’ils sont publiés |
+
+Recorder peut montrer l’écart sans disposer des états internes ni des seuils.
+Le bouton d’observation en session ouvre les données capturées pendant que
+le Dashboard est ouvert, sans reporter l’instantané sur les publications
+passées. Voir le [code de la bande morte de SmartPI 1.0.1](https://github.com/KipK/vtherm_smartpi/blob/1.0.1/custom_components/vtherm_smartpi/smartpi/deadband.py).
+
 ## SmartPI 1.0.0 et publications antérieures
 
 [L’inventaire par champ](docs/SMARTPI_FIELD_COMPATIBILITY.md) indique ce qui est

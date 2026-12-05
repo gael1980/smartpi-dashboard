@@ -12,6 +12,7 @@ export interface Curve {
   unit: string;
   step?: boolean;
   dash?: number[];
+  states?: Record<number, string>;
 }
 @customElement("smartpi-time-chart")
 export class TimeChart extends LitElement {
@@ -197,6 +198,7 @@ export class TimeChart extends LitElement {
     const target = this.renderRoot.querySelector<HTMLElement>(".plot");
     if (!target) return;
     const curves = this.curves;
+    const states = curves.length === 1 ? curves[0].states : undefined;
     this.dispose();
     if (
       !this.samples.length ||
@@ -218,7 +220,7 @@ export class TimeChart extends LitElement {
         height: 245,
         scales: {
           x: { time: true, min: this.range[0], max: this.range[1] },
-          y: this.percent
+          y: states ? {range: [-0.15, 1.15]} : this.percent
             ? {
                 range: (_u, min, max) => [
                   Math.min(0, min ?? 0),
@@ -255,12 +257,11 @@ export class TimeChart extends LitElement {
           },
           {
             stroke: text,
-            values: (_u, ticks) =>
-              ticks.map((v) =>
-                v.toLocaleString(locale(), { maximumFractionDigits: 6 }),
-              ),
+            splits: states ? () => [0, 1] : undefined,
+            values: (_u, ticks) => ticks.map((v) => states?.[v] ??
+              v.toLocaleString(locale(), {maximumFractionDigits: 6})),
             grid: { stroke: "rgba(128,128,128,.15)" },
-            size: 65,
+            size: states ? 118 : 65,
           },
         ],
         series: [
@@ -296,7 +297,7 @@ export class TimeChart extends LitElement {
             value: (_u: uPlot, v: number) =>
               v == null
                 ? tr("Indisponible")
-                : `${v.toLocaleString(locale(), { maximumFractionDigits: c.unit.includes("min") ? 6 : 3 })} ${c.unit}`,
+                : this.formatValue(c, v),
           })),
         ],
         hooks: {
@@ -384,6 +385,11 @@ export class TimeChart extends LitElement {
     const pair = commandPair(sample);
     return pair === null ? null : curve.path === "power.command_percent" ? pair[0] : curve.path === "power.applied_percent" ? pair[1] : null;
   }
+  private formatValue(curve: Curve, value: number) {
+    return curve.states?.[value] ?? value.toLocaleString(locale(), {
+      maximumFractionDigits: curve.unit.includes("min") ? 6 : 3,
+    }) + (curve.unit ? " " + curve.unit : "");
+  }
   render() {
     const count = this.samples.filter((s) =>
       this.curves.some((c) => this.seriesValue(s, c) !== null),
@@ -426,7 +432,8 @@ export class TimeChart extends LitElement {
           const value = this.seriesValue(publication, c);
           return html`<div class=${this.hiddenCurves.has(c.path) ? "series-muted" : ""}>
             <dt><span style=${"background:" + c.color} aria-hidden="true"></span>${c.label}</dt>
-            <dd>${value === null ? tr("Absente à cet instant") : value.toLocaleString(locale(), {maximumFractionDigits: 3}) + " " + c.unit}</dd>
+            <dd>${value === null ? tr("Absente à cet instant") : c.states?.[value] ??
+              value.toLocaleString(locale(), {maximumFractionDigits: 3}) + " " + c.unit}</dd>
           </div>`;
         })}</dl>
       </div>` : html`<p>${tr("Aucune publication dans cette fenêtre.")}</p>`}
@@ -442,7 +449,7 @@ export class TimeChart extends LitElement {
                   <tr>
                     <th>${tr("Date locale")}</th>
                     ${this.curves.map(
-                      (c) => html`<th>${c.label} (${c.unit})</th>`,
+                      (c) => html`<th>${c.label}${c.unit ? ` (${c.unit})` : ""}</th>`,
                     )}
                   </tr>
                 </thead>
@@ -455,10 +462,10 @@ export class TimeChart extends LitElement {
                               @click=${() => this.inspect(s.time)}>${new Date(s.time * 1000).toLocaleString(locale())}</button>`
                           : new Date(s.time * 1000).toLocaleString(locale())}</td>
                         ${this.curves.map(
-                          (c) =>
-                            html`<td>
-                              ${this.seriesValue(s, c) ?? tr("Indisponible")}
-                            </td>`,
+                          (c) => {
+                            const value = this.seriesValue(s, c);
+                            return html`<td>${value === null ? tr("Indisponible") : c.states ? this.formatValue(c, value) : value}</td>`;
+                          },
                         )}
                       </tr>`,
                   )}

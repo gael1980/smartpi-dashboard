@@ -31,6 +31,7 @@ export interface Sample {
   observedAt?: boolean;
   unit?: string | null;
   context?: string;
+  hvacMode?: string;
   state: string;
   history: Rec;
   live: Rec;
@@ -102,7 +103,47 @@ export function compatibleSampleUnits(samples: readonly Pick<Sample, "unit">[]):
 export function sameSampleContext(a: Sample, b: Sample): boolean {
   return sampleUnit(a) === sampleUnit(b) && isSmartPIV1(a) === isSmartPIV1(b) && (a.context ?? null) === (b.context ?? null);
 }
+/** Published state and near-band thresholds. The mode must belong to this sample. */
+function bandValue(sample: Sample, path: string): number | null {
+  if (["unknown", "unavailable", "inactive"].includes(sample.state)) return null;
+  const mode = at(sample.live, "control.mode");
+  const phase = at(sample.live, "control.phase");
+  const pulse = at(sample.live, "learning.start.pulse");
+  const calibration = at(sample.live, "calibration.state");
+  const direct = (mode !== undefined && mode !== "smartpi") || phase === "Calibration" ||
+    phase === "Hysteresis" || calibration === "CoolDown" || calibration === "HeatUp" ||
+    calibration === "CoolDownFinal" || pulse === "rest" || pulse === "full power" || pulse === "stop";
+  const direction = sample.hvacMode === "heat" ? 1 : sample.hvacMode === "cool" ? -1 : null;
+  if (path === "band.deviation") {
+    if (isSmartPIV1(sample)) {
+      const field = (key: string) => {
+        const archived = at(sample.history, key);
+        return num(archived === undefined ? at(sample.live, key) : archived);
+      };
+      const target = field("temperature.setpoint"), indoor = field("temperature.indoor");
+      return target === null || indoor === null ? null : num(target - indoor);
+    }
+    const error = num(at(sample.live, "temperature.error"));
+    return direction === null || error === null ? null : direction * error;
+  }
+  if (direct) return null;
+  if (path === "band.state") {
+    const active = at(sample.live, "control.in_deadband");
+    return typeof active === "boolean" ? Number(active) : null;
+  }
+  if (path === "band.filtered") {
+    const error = num(at(sample.live, "analysis.control.error_filtered"));
+    return direction === null || error === null ? null : direction * error;
+  }
+  if (sample.hvacMode !== "heat" || at(sample.live, "model.tau_reliable") !== true) return null;
+  const below = path === "band.below";
+  if (!below && path !== "band.above") return null;
+  const threshold = num(at(sample.live, below ? "analysis.control.near_band_below_deg" : "analysis.control.near_band_above_deg"));
+  return threshold === null || threshold <= 0 ? null : below ? threshold : -threshold;
+}
+
 export function valueAt(s: Sample, path: string): number | null {
+  if (path.startsWith("band.")) return bandValue(s, path);
   if (path === "error") {
     const temp = num(at(s.history, "temperature.indoor")),
       target = num(at(s.history, setpointPath(s)));
@@ -238,6 +279,7 @@ export class SessionHistory {
         observedAt: samples.length === 0,
         unit: unit === "°C" || unit === "°F" ? unit : null,
         context: JSON.stringify([d.climateId,climate?.state,unit]),
+        hvacMode: climate?.state,
         state: d.state,
         history: d.available ? d.history : {},
         live: d.live,

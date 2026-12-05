@@ -97,6 +97,7 @@ export class VisualDiagnostics extends LitElement {
   @state() private inspection?: { entityId: string; recorder: boolean; time: number };
   @state() private replay = false;
   @state() private livePublicationMissing = false;
+  @state() private deadbandOpen = false;
   @state() private piMemoryOpen = false;
   @state() private block?: "pi" | "ff" | "model";
 
@@ -476,6 +477,25 @@ export class VisualDiagnostics extends LitElement {
           }}
         ></smartpi-time-chart>
       </section>`;
+    const bandSnapshot = this.deadbandOpen && selected ? archivedDiagnostic(d, selected) : d;
+    const bandLive = bandSnapshot.live;
+    const bandSettings = this.deadbandOpen ? [
+      [tr("Bande morte active"), "control.in_deadband", ""],
+      [tr("Cœur de la bande morte"), "analysis.control.in_core_deadband", ""],
+      [tr("Bande proche active"), "control.in_near_band", ""],
+      [tr("État de l’intégrale"), "temperature.integral_mode", ""],
+      [tr("Vitesse intégrale en bande morte"), "analysis.control.deadband_integral_percent", " %"],
+      [tr("Option P en bande morte"), "analysis.control.deadband_proportional", ""],
+      [tr("Mode proportionnel publié"), "feedforward.deadband_p_mode", ""],
+      [tr("Source des seuils de bande proche"), "analysis.control.near_band_source", ""],
+    ].filter(([, path]) => hasDiagnosticValue(at(bandLive, path))) : [];
+    const bandCurves: Curve[] = this.deadbandOpen ? ([
+      {label: tr("Écart brut à la consigne"), path: "band.deviation", color: "#bc7254", unit: "°C"},
+      {label: tr("Écart filtré de la bande proche"), path: "band.filtered", color: "#2689ca", unit: "°C"},
+      {label: tr("Entrée bande proche · sous la consigne"), path: "band.below", color: "#39a38a", unit: "°C", step: true, dash: [6, 4]},
+      {label: tr("Entrée bande proche · au-dessus de la consigne"), path: "band.above", color: "#9d78bd", unit: "°C", step: true, dash: [6, 4]},
+    ] satisfies Curve[]).filter(curve => samples.some(sample => valueAt(sample, curve.path) !== null)) : [];
+    const bandState = this.deadbandOpen && samples.some(sample => valueAt(sample, "band.state") !== null);
     return html`<div class="workspace">
       <div class="top">
         <div>
@@ -632,6 +652,25 @@ export class VisualDiagnostics extends LitElement {
             </p>
             ${hasLegacy && hasV1 ? html`<p class="foot">${tr("Avant SmartPI 1.0, l’écart utilise la consigne filtrée. À partir de 1.0, il utilise la consigne publiée. Le résumé requiert des publications d’une même génération.")}</p>` : nothing}
             ${this.trackingPanel(tracking, samples.length, archivedUnit(samples), hasV1)}
+            <details class="pane deadband" ?open=${this.deadbandOpen}
+              @toggle=${(event: Event) => {this.deadbandOpen = (event.currentTarget as HTMLDetailsElement).open;}}>
+              <summary>${tr("Bande morte")}</summary>
+              ${this.deadbandOpen ? html`
+                ${bandSettings.length ? html`<p class="foot">${selected ? tr("Publication sélectionnée") : tr("Instantané SmartPI")}</p>
+                  <dl class="metrics">${bandSettings.map(([label, path, unit]) => html`<div>
+                    <dt>${label}</dt><dd>${display(at(bandLive, path), unit)}</dd>
+                  </div>`)}</dl>` : nothing}
+                ${bandState ? chart(tr("État publié de la bande morte"), [{
+                  label: tr("Bande morte"), path: "band.state", color: "#39a38a", unit: "", step: true,
+                  states: {0: tr("Hors bande"), 1: tr("Dans la bande")},
+                }]) : html`<p class="foot">${tr("Cette fenêtre ne contient aucun état archivé de la bande morte.")}</p>`}
+                ${bandCurves.length ? chart(bandCurves.some(curve => curve.path === "band.below" || curve.path === "band.above")
+                  ? tr("Écarts et seuils de bande proche") : tr("Écarts autour de la consigne"), bandCurves) : nothing}
+                <p class="foot">${tr("SmartPI publie l’état de la bande morte. Ses seuils d’entrée et de sortie ne sont pas publiés. Les pointillés indiquent les seuils d’entrée de la bande proche en chauffe, lorsque le mode et les seuils figurent dans la même observation.")}</p>
+                ${fromRecorder && !bandState ? html`<button type="button" @click=${() => {this.preferSession = true; this.inspection = undefined;}}>
+                  ${tr("Observer la bande morte en session")}</button>` : nothing}
+              ` : nothing}
+            </details>
             <details class="pane pi-memory" ?open=${this.piMemoryOpen}
               @toggle=${(event: Event) => {this.piMemoryOpen = (event.currentTarget as HTMLDetailsElement).open;}}><summary>${tr("Gains et mémoire du PI")}</summary>
               <p class="foot">${tr("Valeurs internes natives publiées par SmartPI, sur trois échelles séparées et sans conversion d’unité. L’état de l’intégrale décrit sa mémoire interne, pas sa contribution à la commande ni un pourcentage de chauffe. Seuls les champs archivés dans la source et la fenêtre sélectionnées sont tracés ; une valeur absente reste un trou.")}</p>
