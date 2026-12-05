@@ -345,18 +345,18 @@ export class SmartPIDashboardPanel extends LitElement {
     const showRegulatorSetpoint = regulatorSetpoint !== null && (!isSmartPIV1(d) || regulatorSetpoint !== journey.target);
     const published = timestamp(d.lastUpdated);
     const stale = published !== null && Date.now() / 1000 - published > 600;
-    return html`<button type="button" class=${"tile mode-" + tone + (selected ? " selected" : "")}
+    return html`<ha-card class="thermostat-card"><button type="button" class=${"tile mode-" + tone}
       @click=${() => {this.selectedId = d.entityId;}} aria-pressed=${selected}>
       <span class="tile-level" style=${"height:" + (effort?.percent ?? 0) + "%"} aria-hidden="true"></span>
       <strong class="tile-name">${d.name}</strong>
-      <span class="tile-mode">${label}<span class="tile-check" aria-hidden="true">${selected ? "✓" : ""}</span></span>
+      <span class="tile-mode"><span>${label}</span><span class="tile-check" aria-hidden="true">${selected ? "✓" : ""}</span></span>
       <span class="big">${display(journey.measured, journey.unit ? " " + journey.unit : "")}</span>
       <span class="tile-target" title=${tr("Thermostat · ") + (journey.climate?.last_updated ?? tr("Date absente"))}>${tr("Consigne")} <b>${display(journey.target, journey.unit ? " " + journey.unit : "")}</b></span>
       ${showRegulatorSetpoint ? html`<span class="tile-bottom" title=${tr("SmartPI · ") + (d.lastUpdated ?? tr("Date absente"))}>${isSmartPIV1(d) ? tr("Consigne SmartPI") : tr("Filtrée")} ${display(regulatorSetpoint, journey.unit ? " " + journey.unit : "")}</span>` : nothing}
       <span class="tile-command">${tr("Commande")} <b>${effort ? display(effort.percent, " %", 1) : "—"}</b></span>
       <smartpi-publication-quality .now=${Date.now()/1000} .value=${journey.measured} .date=${d.lastUpdated ?? ""} .available=${d.available}></smartpi-publication-quality>
       ${!effort ? html`<span class="tile-status">${!d.available ? tr("Diagnostic indisponible") : stale ? tr("Publication ancienne") : tr("Commande indisponible")}</span>` : nothing}
-    </button>`;
+    </button></ha-card>`;
   }
 
   private comparisonRoom(d: SmartPIDiagnostic) {
@@ -392,9 +392,10 @@ export class SmartPIDashboardPanel extends LitElement {
   render() {
     const list=discover(this.hass);
     const selected=this.selectedDiagnostic(list);
-    return html`<div class="header"><ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
-       <div class="head-text"><h1>SmartPI Dashboard</h1><span>${tr("Comprendre la régulation thermique")}</span></div>
-       <span class="tag readonly">${tr("Température & supervision")}</span></div>
+    return html`<header class="header">
+        <ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
+        <h1>SmartPI Dashboard</h1>
+      </header>
       <main>
         <div class="flex spread intro"><h2>${tr("Mes thermostats")}</h2>
           <span class="muted small">${list.length} ${tr("diagnostic")}${list.length>1?"s":""} SmartPI v2</span></div>
@@ -413,31 +414,42 @@ export class SmartPIDashboardPanel extends LitElement {
     :host{display:block;min-height:100vh;background:var(--primary-background-color);color:var(--primary-text-color);
       font-family:var(--primary-font-family,Roboto,Arial,sans-serif)}
     *{box-sizing:border-box}
-    .header{display:flex;align-items:center;gap:12px;background:var(--app-header-background-color,var(--card-background-color));
-      color:var(--app-header-text-color,var(--primary-text-color));padding:10px 18px;border-bottom:1px solid var(--divider-color);min-height:66px}
-    .head-text{flex:1}.head-text h1{font-size:20px;margin:0}.head-text span{font-size:12px;opacity:.75}
+    .header{display:flex;align-items:center;gap:var(--ha-space-2,8px);min-height:var(--header-height,56px);
+      padding-inline:var(--ha-space-3,12px);padding-block-start:var(--safe-area-inset-top,0px);
+      background:var(--app-header-background-color,var(--card-background-color));
+      color:var(--app-header-text-color,var(--primary-text-color));border-bottom:var(--app-header-border-bottom,1px solid var(--divider-color))}
+    .header h1{margin:0;font-size:var(--ha-font-size-xl,20px);font-weight:var(--ha-font-weight-normal,400);overflow-wrap:anywhere}
     .eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--secondary-text-color)}
     .tag{border:1px solid var(--divider-color);border-radius:30px;padding:7px 11px;font-size:12px;white-space:nowrap}
     main{max-width:1260px;margin:auto;padding:23px 18px}
     .flex{display:flex;gap:10px;align-items:center}.spread{justify-content:space-between}.intro{margin-bottom:14px}
     .intro h2,.subhead h2{font-size:22px;margin:5px 0}.small{font-size:12px}.muted{color:var(--secondary-text-color)}
-    .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:15px}
-    .tile{background:var(--card-background-color);color:inherit;border:1px solid var(--divider-color);border-radius:14px;
-      min-height:105px;padding:12px 14px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:5px}
+    .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:var(--ha-space-3,12px);margin-bottom:var(--ha-space-4,16px)}
+    .thermostat-card{display:flex;min-width:0}
+    /* A cold custom panel can load before Home Assistant registers ha-card. */
+    .thermostat-card:not(:defined){background:var(--ha-card-background,var(--card-background-color));
+      border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));
+      border-radius:var(--ha-card-border-radius,var(--ha-border-radius-lg,12px));box-shadow:var(--ha-card-box-shadow,none)}
+    .tile{position:relative;isolation:isolate;overflow:hidden;overflow-wrap:anywhere;min-width:0;width:100%;
+      background:none;color:inherit;border:0;border-radius:var(--ha-card-border-radius,var(--ha-border-radius-lg,12px));
+      font:inherit;cursor:pointer;text-align:start;
+      display:flex;flex-direction:column;gap:var(--ha-space-1,4px);padding:var(--ha-space-3,12px)}
     button:focus-visible,summary:focus-visible{outline:3px solid var(--primary-color);outline-offset:3px}
-    .tile{overflow-wrap:anywhere;min-width:0}
-    .tile{--mode-color:var(--secondary-text-color);position:relative;isolation:isolate;overflow:hidden;border:2px solid var(--mode-color);gap:7px}
-    .tile.mode-frost{--mode-color:#3288c5}.tile.mode-eco{--mode-color:#388653}
-    .tile.mode-comfort{--mode-color:#c3524b}.tile.mode-boost{--mode-color:#d22f43}
-    .tile:hover{box-shadow:0 2px 8px color-mix(in srgb,var(--mode-color) 30%,transparent)}
-    .tile.selected{box-shadow:0 0 0 2px var(--card-background-color),0 0 0 4px var(--primary-text-color)}
-    .tile-level{position:absolute;inset:auto 0 0;background:var(--mode-color);opacity:.12;z-index:-1;pointer-events:none}
-    .tile-name{line-height:1.3}.tile-mode{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700}
-    .tile-check{min-width:14px}.tile-target,.tile-command{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 7px;font-size:12px}
-    .tile-command{border-top:1px solid var(--divider-color);padding-top:8px;margin-top:3px}
-    .tile-status{font-size:11px;color:var(--secondary-text-color)}
+    .tile[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--primary-color)}
+    .tile-level{position:absolute;inset:auto 0 0;background:var(--primary-color);opacity:.10;z-index:-1;pointer-events:none}
+    .tile-name{line-height:var(--ha-line-height-condensed,1.3)}
+    .tile-mode,.tile-target,.tile-command{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--ha-space-1,4px);font-size:var(--ha-font-size-s,12px)}
+    .tile-mode{color:var(--secondary-text-color)}
+    .tile-mode span:first-child::before{content:"";display:inline-block;width:.55em;height:.55em;border-radius:50%;
+      background:var(--mode-color,currentColor);margin-inline-end:var(--ha-space-1,4px);vertical-align:.12em}
+    .mode-frost{--mode-color:var(--info-color)}.mode-eco{--mode-color:var(--success-color)}
+    .mode-comfort,.mode-boost{--mode-color:var(--error-color)}
+    .tile-check{color:var(--primary-text-color)}
+    .tile-command{border-top:1px solid var(--divider-color);padding-top:var(--ha-space-2,8px)}
+    .tile-status{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
     .learning-details{border-top:1px solid var(--divider-color);padding-top:12px}.learning-details summary{font-size:13px;min-height:30px}
-    .big{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.tile-bottom{font-size:12px;color:var(--secondary-text-color)}
+    .big{font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-bold,700);font-variant-numeric:tabular-nums}
+    .tile-bottom{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
     .hero,.surface{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px}
     .hero{padding:20px;border-inline-start:3px solid var(--primary-color)}.hero h2{margin:4px 0;font-size:25px;overflow-wrap:anywhere}
     .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-top:14px}
@@ -463,8 +475,8 @@ export class SmartPIDashboardPanel extends LitElement {
     .soon{margin-top:10px}.empty{margin-bottom:18px}footer{padding:21px 0;color:var(--secondary-text-color);font-size:12px}
     @media(max-width:850px){.metrics{grid-template-columns:repeat(2,1fr)}.columns,.detail-grid{grid-template-columns:1fr}}
     @media(max-width:520px){main{padding:14px 11px}.hero,.surface{padding:15px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-      .tile{padding:10px;min-height:93px}.big{font-size:21px}
+      .tile{padding:var(--ha-space-2,8px)}.big{font-size:var(--ha-font-size-xl,20px)}
       .metric strong{font-size:18px}.hero h2{font-size:23px}.hero .spread{align-items:flex-start;flex-direction:column}
-      .subhead{display:block}.readonly{font-size:10px}.head-text h1{font-size:17px}}
+      .subhead{display:block}}
   `;
 }

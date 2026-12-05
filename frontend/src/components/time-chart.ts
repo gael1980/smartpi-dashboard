@@ -34,19 +34,48 @@ export class TimeChart extends LitElement {
   private observer?: ResizeObserver;
   private layoutFrame?: number;
   private applying = false;
+  private axisColor = "#555";
+  private gridColor = "rgba(128,128,128,.15)";
   private themeMedia = matchMedia("(prefers-color-scheme: dark)");
-  private themeChange = () => this.draw();
+  private themeFrame?: number;
+  private themeChange = () => {
+    if (this.themeFrame !== undefined) return;
+    this.themeFrame = requestAnimationFrame(() => {
+      this.themeFrame = undefined;
+      if (this.readTheme()) this.plot?.redraw(false, false);
+    });
+  };
+  private themeObserver = new MutationObserver(this.themeChange);
   private hiddenCurves = new Set<string>();
   private pointerStart?: number;
   connectedCallback() {
     super.connectedCallback();
     this.themeMedia.addEventListener("change", this.themeChange);
+    // Home Assistant applies themes to the document root. Also accept theme
+    // overrides on the panel or on any containing shadow host.
+    for (let element: Element | null = this; element;) {
+      this.themeObserver.observe(element, {attributes: true, attributeFilter: ["class", "style"]});
+      const root = element.getRootNode();
+      element = element.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
     if (this.hasUpdated) this.updateComplete.then(() => this.draw());
   }
   disconnectedCallback() {
     this.themeMedia.removeEventListener("change", this.themeChange);
+    this.themeObserver.disconnect();
+    cancelAnimationFrame(this.themeFrame ?? 0);
+    this.themeFrame = undefined;
     this.dispose();
     super.disconnectedCallback();
+  }
+  private readTheme() {
+    const style = getComputedStyle(this);
+    const axis = style.getPropertyValue("--primary-text-color").trim() || "#555";
+    const grid = style.getPropertyValue("--divider-color").trim() || "rgba(128,128,128,.15)";
+    const changed = axis !== this.axisColor || grid !== this.gridColor;
+    this.axisColor = axis;
+    this.gridColor = grid;
+    return changed;
   }
   private dispose() {
     cancelAnimationFrame(this.layoutFrame ?? 0);
@@ -207,8 +236,7 @@ export class TimeChart extends LitElement {
       )
     )
       return;
-    const style = getComputedStyle(this),
-      text = style.getPropertyValue("--primary-text-color").trim() || "#555";
+    this.readTheme();
     const data: uPlot.AlignedData = [
       this.samples.map((s) => s.time),
       ...this.curves.map((c) => this.samples.map((s) => this.seriesValue(s, c))),
@@ -237,7 +265,7 @@ export class TimeChart extends LitElement {
         ] : [],
         axes: [
           {
-            stroke: text,
+            stroke: () => this.axisColor,
             space: 100,
             grid: { show: false },
             values: (_u, ticks) =>
@@ -256,11 +284,11 @@ export class TimeChart extends LitElement {
             size: 55,
           },
           {
-            stroke: text,
+            stroke: () => this.axisColor,
             splits: states ? () => [0, 1] : undefined,
             values: (_u, ticks) => ticks.map((v) => states?.[v] ??
               v.toLocaleString(locale(), {maximumFractionDigits: 6})),
-            grid: { stroke: "rgba(128,128,128,.15)" },
+            grid: { stroke: () => this.gridColor },
             size: states ? 118 : 65,
           },
         ],
@@ -312,14 +340,14 @@ export class TimeChart extends LitElement {
           }],
           draw: [(u) => {
             this.drawThermalPhases(u);
-            this.drawMarks(u, text);
+            this.drawMarks(u, this.axisColor);
             if (this.selectedTime === null) return;
             const { left, top, width, height } = u.bbox;
             const x = u.valToPos(this.selectedTime, "x", true);
             if (x < left || x > left + width) return;
             const ctx = u.ctx;
             ctx.save();
-            ctx.strokeStyle = text;
+            ctx.strokeStyle = this.axisColor;
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
             ctx.moveTo(x, top);
@@ -486,7 +514,7 @@ export class TimeChart extends LitElement {
       }
       .publication-values{font-size:12px;margin:8px 0 14px}
       .publication-date{color:var(--secondary-text-color);line-height:1.6}
-      .publication-date button{font:inherit;color:var(--primary-text-color);background:transparent;border:1px solid var(--divider-color);border-radius:6px;padding:5px 8px;margin-left:6px;cursor:pointer;min-height:32px}
+      .publication-date button{font:inherit;color:var(--primary-text-color);background:transparent;border:1px solid var(--divider-color);border-radius:var(--ha-border-radius-md,8px);padding:5px var(--ha-space-2,8px);margin-inline-start:var(--ha-space-2,8px);cursor:pointer;min-height:32px}
       dl{display:flex;flex-wrap:wrap;gap:8px 16px;margin:8px 0}
       dl div{display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid var(--divider-color);padding:5px 0}
       dt{display:flex;align-items:center;gap:6px;font-weight:600}dd{margin:0;font-variant-numeric:tabular-nums}
@@ -498,16 +526,16 @@ export class TimeChart extends LitElement {
       .series-controls {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--ha-space-2,8px);
         margin-bottom: 10px;
       }
       .series-controls button {
         font: inherit;
-        font-size: 12px;
+        font-size: var(--ha-font-size-s,12px);
         color: inherit;
         background: transparent;
         border: 1px solid var(--divider-color);
-        border-radius: 5px;
+        border-radius: var(--ha-border-radius-md,8px);
         min-height: 32px;
         padding: 6px 9px;
         cursor: pointer;

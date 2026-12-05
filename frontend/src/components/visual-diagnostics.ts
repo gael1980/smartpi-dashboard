@@ -1061,9 +1061,9 @@ export class VisualDiagnostics extends LitElement {
       font: inherit;
       color: inherit;
       background: transparent;
-      border: 1px solid var(--divider-color);
-      padding: 9px 12px;
-      border-radius: 6px;
+      border: 1px solid var(--ha-color-border-neutral-normal,var(--divider-color));
+      padding: var(--ha-space-2,8px) var(--ha-space-3,12px);
+      border-radius: var(--ha-border-radius-md,8px);
       cursor: pointer;
       min-height: 40px;
     }
@@ -1095,7 +1095,7 @@ export class VisualDiagnostics extends LitElement {
     .periods,
     .tools {
       display: flex;
-      gap: 5px;
+      gap: var(--ha-space-1,4px);
       flex-wrap: wrap;
     }
     .source {

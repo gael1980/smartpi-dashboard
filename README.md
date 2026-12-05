@@ -57,10 +57,10 @@ Redémarrez Home Assistant après l’installation ou la mise à jour. Pour la p
 npm --prefix frontend ci
 npm --prefix frontend run typecheck
 npm --prefix frontend test
-npm --prefix frontend run build
+npm --prefix frontend run build -- /chemin/vers/ha-frontend
 python3 -m unittest discover -s tests -v
 ```
 
-La compilation utilise Node.js 22+. Le bundle généré et les fichiers Python doivent venir de la même version. Les tests de cycle de vie nécessitent Home Assistant dans un environnement Python isolé. La CI teste aussi les interactions dans Chrome avec des données synthétiques et vérifie que le bundle correspond aux sources.
+Le [build frontend](frontend/HA-BUILD.md) utilise les outils Home Assistant épinglés et Node.js 24.23.0. Le bundle généré et les fichiers Python doivent venir de la même version. Les tests de cycle de vie nécessitent Home Assistant dans un environnement Python isolé. La CI teste aussi les interactions dans Chrome avec des données synthétiques et vérifie que le bundle correspond aux sources.
 
 [Protocole de validation](AUDIT.md) · [Licence MIT](LICENSE) · [Notices des bibliothèques embarquées](custom_components/smartpi_dashboard/frontend/THIRD_PARTY_NOTICES.md)

@@ -98,6 +98,25 @@ try {
   );
   assert.equal(checks.initial.reads, 4);
   assert.equal(checks.initial.writes, 0);
+  checks.chartThemeSwitch = await run(`
+    const chart=root.querySelector('smartpi-time-chart'),plot=chart.plot;
+    const button=chart.shadowRoot.querySelector('.series-controls button');
+    const host=document.documentElement, previous=host.getAttribute('style');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    button.focus({preventScroll:true});
+    try {
+      host.style.setProperty('--primary-text-color','#fcf0dc');
+      host.style.setProperty('--divider-color','#6685a4');
+      await frame();
+      return chart.plot===plot && plot.axes[0].stroke(plot,0)==='#fcf0dc'
+        && plot.axes[1].grid.stroke(plot,1)==='#6685a4'
+        && chart.shadowRoot.activeElement===button && fixture.counts.writes===0;
+    } finally {
+      if(previous===null)host.removeAttribute('style');else host.setAttribute('style',previous);
+      await frame();button.blur();
+    }
+  `);
+  assert.ok(checks.chartThemeSwitch);
   checks.learningProgress = await run(`
     const meters = [...p.shadowRoot.querySelectorAll('.learn progress')];
     return meters.length === 2 && meters.every(meter => meter.max === 31)
@@ -779,6 +798,34 @@ try {
     Object.assign(f.sensor,original);Object.assign(f.climate,climate);${sync}return good&&f.calls.length===0;
   `);
   assert.ok(checks.overviewCards);
+  checks.overviewThemeSwitch = await journey(`
+    const root=p.shadowRoot,header=root.querySelector('header'),card=root.querySelector('ha-card'),tile=card.querySelector('.tile');
+    const theme={
+      '--app-header-background-color':'rgb(29, 45, 70)',
+      '--ha-card-background':'rgb(37, 54, 80)',
+      '--ha-card-border-radius':'19px',
+      '--primary-color':'rgb(136, 183, 247)',
+    };
+    const previous=p.getAttribute('style');
+    try {
+      for (const [name,value] of Object.entries(theme)) p.style.setProperty(name,value);
+      // The native ha-card can transition to the new theme.
+      card.getBoundingClientRect();
+      await Promise.all(card.getAnimations().map(animation=>animation.finished));
+      return header.querySelector('ha-menu-button')!==null
+        && getComputedStyle(header).backgroundColor===theme['--app-header-background-color']
+        && getComputedStyle(card).backgroundColor===theme['--ha-card-background']
+        && getComputedStyle(card).borderRadius===theme['--ha-card-border-radius']
+        && getComputedStyle(tile).borderRadius===theme['--ha-card-border-radius']
+        && getComputedStyle(tile.querySelector('.tile-level')).backgroundColor===theme['--primary-color']
+        && root.querySelector('.tile')===tile && tile.getAttribute('aria-pressed')==='true' && f.calls.length===0;
+    } finally {
+      if(previous===null)p.removeAttribute('style');else p.setAttribute('style',previous);
+      card.getBoundingClientRect();
+      await Promise.all(card.getAnimations().map(animation=>animation.finished));
+    }
+  `);
+  assert.ok(checks.overviewThemeSwitch);
   // Render the overview with five synthetic thermostats; never a real HA state.
   await journey(`
     for(const [i,mode] of ['frost','eco','comfort','boost','none'].entries()){

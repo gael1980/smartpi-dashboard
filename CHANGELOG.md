@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 — Interface et build Home Assistant
+
+- En-tête et cartes thermostat alignés sur le thème Home Assistant, avec une carte utilisable dès l’ouverture, même si `ha-card` n’est pas encore chargé.
+- Commandes du trajet thermique et de l’historique adaptées aux couleurs et tailles du thème. Les axes et la grille suivent le thème actif sans perdre la sélection du graphique.
+- Compilation du panneau avec la chaîne Gulp/Rspack du frontend officiel.
+
 ## 0.6.1 — Supervision par pièce et qualité du modèle
 
 - Tableau **Toutes les pièces** avec mesures, consigne, écart, commande, état et âge de publication.

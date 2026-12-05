@@ -18,7 +18,17 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.23.0'
+      - name: Check out Home Assistant frontend build tools
+        uses: actions/checkout@v4
+        with:
+          repository: home-assistant/frontend
+          ref: eb666715ed2f8990ec37d4ec89f70ab6010091a9
+          path: .ha-frontend
+          persist-credentials: false
+      - name: Install locked Home Assistant frontend build tools
+        working-directory: .ha-frontend
+        run: npm exec --yes --package=pnpm@12.26.0 -- pnpm install --frozen-lockfile
       - name: Install frontend dependencies
         run: cd frontend && npm ci --no-audit --no-fund
       - name: TypeScript verification
@@ -26,11 +36,11 @@ jobs:
       - name: Adapter tests
         run: cd frontend && npm test
       - name: Build integration bundle
-        run: cd frontend && npm run build
+        run: npm --prefix frontend run build -- "$GITHUB_WORKSPACE/.ha-frontend"
       - name: Structural and read-only tests
         run: python3 -m unittest discover -s tests -v
       - name: Verify committed bundle matches sources
-        run: git diff --exit-code -- frontend/package-lock.json custom_components/smartpi_dashboard/frontend/smartpi-dashboard.js
+        run: git diff --exit-code -- frontend/package-lock.json custom_components/smartpi_dashboard/frontend/
       - name: Browser interaction tests (synthetic data only)
         run: |
           python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/smartpi-http.log 2>&1 &

@@ -477,12 +477,13 @@ cd frontend
 npm ci
 npm run typecheck
 npm test
-npm run build
+npm run build -- /chemin/vers/ha-frontend
 cd ..
 python3 -m unittest discover -s tests -v
 ```
 
-Les trois tests HA nécessitent Python 3.14 et `homeassistant==2026.11.0` dans un
+Voir [la préparation du build Home Assistant](frontend/HA-BUILD.md).
+Les tests HA nécessitent Python 3.14 et `homeassistant==2026.11.0` dans un
 environnement isolé. Sans HA, ils sont explicitement ignorés. Les tests navigateur
 utilisent exclusivement `frontend/tests/visual-browser.html`, des séries
 synthétiques, et Chrome isolé démarré avec un port de débogage local 9224 ; servir
