@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SmartPIExplanations, publishedCode} from '../.build-tests/utils/smartpi-explanations.mjs';
+import {setLanguage} from '../.build-tests/i18n.mjs';
+import {SmartPIExplanations, diagnosticLabel, learningSummary, publishedCode} from '../.build-tests/utils/smartpi-explanations.mjs';
 
 test('unknown and partial diagnostics remain neutral; zeros stay valid',()=>{
  const model=new SmartPIExplanations({temperature:{integral_hold_source:'future_code'},analysis:{learning:{ff_warmup_ok_count:0,ff_warmup_cycles:0}}});
@@ -43,4 +44,26 @@ test('learning translates known reasons without inventing tau or a model from co
  assert.equal(model.learning.find(r=>r.key==='response-lag').value,'0 s');
  assert.match(model.learning.find(r=>r.key==='lag-reason').value,/changements de niveau/i);
  assert.match(publishedCode('deadband_hysteresis_shell'),/bande morte/);
+});
+
+test('SmartPI 1.1 uses published step progress and waiting independently of retained measurements', t => {
+  t.after(() => setLanguage('fr'));
+  const learning = {stage: 'learning', emea_samples_a: 12, history_target: 31, block_reason: 'disturbance'};
+  const summary = {step: 'learning', step_progress_percent: 0, activity: 'at setpoint', waiting_for: 'setpoint changes'};
+  assert.equal(learningSummary({learning}), null);
+  assert.equal(learningSummary({learning, summary: {}}), null);
+  assert.deepEqual(learningSummary({learning, summary}), {
+    step: 'Collecte du modèle', progress: 0, activity: 'À la consigne', waiting: 'Changements de consigne',
+  });
+  assert.deepEqual(learningSummary({learning, summary: {...summary, step: 'ready', step_progress_percent: null, waiting_for: null}}), {
+    step: 'Modèle prêt', progress: null, activity: 'À la consigne', waiting: null,
+  });
+  assert.equal(learningSummary({learning, summary: {activity: 'discovery cycle'}}).waiting, 'Perturbation détectée');
+  for (const invalid of [-1, 101, Infinity, '0', false]) {
+    assert.equal(learningSummary({summary: {...summary, step_progress_percent: invalid}}).progress, null);
+  }
+  setLanguage('en');
+  assert.equal(learningSummary({summary}).waiting, 'Setpoint changes');
+  assert.equal(learningSummary({summary: {activity: 'constructor'}}).activity, 'constructor');
+  assert.equal(diagnosticLabel('no values kept in 3 days'), 'Pulses stopped after three days without a retained measurement');
 });

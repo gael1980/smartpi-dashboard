@@ -27,6 +27,7 @@ export class TimeChart extends LitElement {
   @property({ attribute: false }) marks: LearningMark[] = [];
   @property({ type: Boolean }) thermalPhases = false;
   @property({ type: Boolean }) commandComparison = false;
+  @property({ type: Boolean }) recorder = false;
   @state() private legendTime: number | null = null;
   private lastSamples?: Sample[];
   private lastSignature = "";
@@ -97,6 +98,7 @@ export class TimeChart extends LitElement {
       this.percent,
       this.thermalPhases,
       this.commandComparison,
+      this.recorder,
       this.range,
     ]);
     if (this.lastSamples === this.samples && this.lastSignature === signature) {
@@ -131,6 +133,49 @@ export class TimeChart extends LitElement {
     const elapsed = current.time - previous.time;
     return elapsed > 0 && elapsed <= DiagnosticProjection.GAP_SECONDS &&
       sameSampleContext(previous, current);
+  }
+  private recorderIntervals(): number[] {
+    if (!this.recorder) return [];
+    const intervals: number[] = [];
+    for (let i = 1; i < this.samples.length; i++) {
+      const previous = this.samples[i - 1], current = this.samples[i];
+      const elapsed = current.time - previous.time;
+      if (elapsed > DiagnosticProjection.GAP_SECONDS && elapsed <= 30 * 60 &&
+          sameSampleContext(previous, current) &&
+          ![previous.state, current.state].some(state => ["inactive", "unavailable", "unknown"].includes(state))) {
+        intervals.push(i);
+      }
+    }
+    return intervals;
+  }
+  private drawRecorderLinks(u: uPlot, intervals: readonly number[]) {
+    if (!intervals.length) return;
+    const {left, top, width, height} = u.bbox;
+    const ctx = u.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 2 * devicePixelRatio;
+    ctx.setLineDash([3 * devicePixelRatio, 4 * devicePixelRatio]);
+    this.curves.forEach((curve, index) => {
+      const series = index + 1;
+      if (curve.states || !u.series[series].show) return;
+      ctx.strokeStyle = curve.color;
+      ctx.beginPath();
+      for (const end of intervals) {
+        const x1 = u.valToPos(u.data[0][end - 1], "x", true);
+        const x2 = u.valToPos(u.data[0][end], "x", true);
+        if (x2 < left || x1 > left + width) continue;
+        const y1 = u.data[series][end - 1], y2 = u.data[series][end];
+        if (y1 == null || y2 == null || (curve.step && y1 !== y2)) continue;
+        ctx.moveTo(x1, u.valToPos(y1, "y", true));
+        ctx.lineTo(x2, u.valToPos(y2, "y", true));
+      }
+      ctx.stroke();
+    });
+    ctx.restore();
   }
   private drawThermalPhases(u: uPlot) {
     if (!this.thermalPhases) return;
@@ -241,6 +286,7 @@ export class TimeChart extends LitElement {
       this.samples.map((s) => s.time),
       ...this.curves.map((c) => this.samples.map((s) => this.seriesValue(s, c))),
     ];
+    const recorderIntervals = this.recorderIntervals();
     this.applying = true;
     this.plot = new uPlot(
       {
@@ -340,6 +386,7 @@ export class TimeChart extends LitElement {
           }],
           draw: [(u) => {
             this.drawThermalPhases(u);
+            this.drawRecorderLinks(u, recorderIntervals);
             this.drawMarks(u, this.axisColor);
             if (this.selectedTime === null) return;
             const { left, top, width, height } = u.bbox;

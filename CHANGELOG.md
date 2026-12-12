@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 — SmartPI 1.1 et qualité de l’historique
+
+- L’aperçu exploite la synthèse publiée par SmartPI 1.1 pour afficher l’étape, la progression, l’activité et l’attente de l’apprentissage. Les diagnostics plus anciens de schéma 2 restent compatibles.
+- Les détails affichent la compensation d’ouverture des vannes et la limite des impulsions lorsqu’elles sont publiées. Les nouveaux états et motifs sont disponibles en français et en anglais.
+- Dans Recorder, des pointillés relient les valeurs disponibles espacées de plus de 10 et jusqu’à 30 minutes. Les escaliers ne relient que les valeurs égales. Les valeurs absentes, les changements de contexte et les interruptions plus longues restent visibles.
+- Le panneau de qualité compte les valeurs absentes par série et permet de zoomer sur son plus long intervalle. Le résumé d’écart date ses couples valides. La santé du modèle précise le nombre de comparaisons conservées par horizon.
+
 ## 0.6.2 — Interface et build Home Assistant
 
 - En-tête et cartes thermostat alignés sur le thème Home Assistant, avec une carte utilisable dès l’ouverture, même si `ha-card` n’est pas encore chargé.

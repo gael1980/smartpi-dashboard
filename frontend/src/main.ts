@@ -10,10 +10,11 @@ import "./components/smartpi-explanations";
 import "./components/room-comparison";
 import {SessionHistory, timestamp, learningObservationRange} from "./utils/timeseries";
 import {ThermalJourney} from "./utils/thermal-journey";
+import {diagnosticLabel, learningSummary} from "./utils/smartpi-explanations";
 import type {HistoryConnection} from "./services/history";
 import {tr, N_, dateTimeFormat, setLanguage} from "./i18n";
 
-type Field = {label: string, path: string, unit?: string, digits?: number, reliable?: string};
+type Field = {label: string, path: string, unit?: string, digits?: number, reliable?: string, labelValue?: (value: unknown) => string | null};
 type Section = {title: string, note: string, fields: Field[], applies?: (live: Record<string, unknown>) => boolean};
 
 const publicationFormat = () => dateTimeFormat({
@@ -60,6 +61,10 @@ const v1Sections: Section[] = [
     {label: N_("Suivi du modèle de pièce"), path: "room_model.tracking"},
     {label: N_("Erreur de prévision à 1 h"), path: "room_model.forecast_error_c.1h", unit: " °C", digits: 3},
     {label: N_("Erreur de prévision à 12 h"), path: "room_model.forecast_error_c.12h", unit: " °C", digits: 3},
+  ]},
+  {title: N_("Vanne"), note: N_("Compensation de la plage d’ouverture de Versatile Thermostat par SmartPI."),
+    applies: live => typeof at(live, "valve.opening_remap_compensated") === "boolean", fields: [
+    {label: N_("Plage d’ouverture compensée"), path: "valve.opening_remap_compensated"},
   ]},
 ];
 
@@ -193,7 +198,8 @@ export class SmartPIDashboardPanel extends LitElement {
   private field(f: Field, live: Record<string, unknown>, unit: string) {
     const value = reliableValue(live, f.path, f.reliable);
     if (!hasDiagnosticValue(value)) return nothing;
-    const formatted = display(value, (f.unit ?? "").replace("°C",unit), f.digits ?? 2);
+    const formatted = f.labelValue ? f.labelValue(value) : display(value, (f.unit ?? "").replace("°C",unit), f.digits ?? 2);
+    if (formatted === null) return nothing;
     return html`<div class="detail" title=${f.path}><span>${tr(f.label)}</span><strong>${formatted}</strong></div>`;
   }
 
@@ -234,8 +240,9 @@ export class SmartPIDashboardPanel extends LitElement {
     const v1 = isSmartPIV1(d);
     const bootstrap = inBootstrap(d);
     const learningStage = at(v, "learning.stage");
+    const summary = learningSummary(v);
     const hasStage = hasDiagnosticValue(learningStage);
-    const hasLearning = hasStage || [
+    const hasLearning = summary !== null || hasStage || [
       "learning.enabled", "learning.start.mode", "learning.emea_samples_a", "learning.emea_samples_b",
     ].some(path => hasDiagnosticValue(at(v, path)));
     const phase = at(v, "control.phase");
@@ -251,10 +258,11 @@ export class SmartPIDashboardPanel extends LitElement {
           [N_("Mode de démarrage"), "learning.start.mode"],
           [N_("Impulsion d’apprentissage"), "learning.start.pulse"],
           [N_("Impulsions effectuées"), "learning.start.pulses_done"],
-          [N_("Motif de pause"), "learning.block_reason"],
-          [N_("Dernier motif d’apprentissage"), "learning.last_reason"],
           [N_("Confiance du modèle de réponse"), "model.response_confidence"],
         ] as const).map(([label, path]) => this.field({label, path}, v, ""))}
+        ${this.field({label: N_("Situation signalée"), path: "learning.block_reason", labelValue: diagnosticLabel}, v, "")}
+        ${this.field({label: N_("Dernier motif d’apprentissage"), path: "learning.last_reason", labelValue: diagnosticLabel}, v, "")}
+        ${this.field({label: N_("Limite des impulsions d’apprentissage"), path: "learning.start.stage_limit", labelValue: diagnosticLabel}, v, "")}
       </div>` : html`
           <smartpi-explanations mode="learning" .diagnostic=${d} .now=${Date.now()/1000}></smartpi-explanations>
           <div class="detail-grid">
@@ -291,6 +299,11 @@ export class SmartPIDashboardPanel extends LitElement {
           <p class="muted small">${tr("Si les compteurs restent à zéro, les états et motifs ci-dessus décrivent la dernière situation publiée. Une nouvelle mesure dépend d’une observation exploitable acceptée par SmartPI.")}</p>
 `;
     const publication = timestamp(d.lastUpdated);
+    const measurements = this.learningProgress(d);
+    const stageLabel = summary?.step ?? diagnosticLabel(learningStage, {
+      bootstrap: tr("Initialisation"), learning: tr("Collecte du modèle"), monitoring: tr("Surveillance"),
+      degraded: tr("Modèle à consolider"), "measurement pulses": tr("Impulsions de mesure"),
+    });
     return html`
       <section class="hero">
         <div class="flex spread">
@@ -308,11 +321,20 @@ export class SmartPIDashboardPanel extends LitElement {
           ${this.metric(tr("Température extérieure"),at(v,"temperature.outdoor"),new ThermalJourney(this.hass,d).unit ?? "",2,d.lastUpdated ?? "")}
         </div>
         ${hasLearning ? html`<section class="learn" aria-label="${tr("Avancement de l’apprentissage")}">
-          <div class="flex spread"><h3>${monitoring ? tr("Surveillance du modèle") : tr("Apprentissage du modèle")}</h3>
-            ${hasStage ? html`<strong>${display(({bootstrap:tr("Initialisation"), learning:tr("Collecte du modèle"), monitoring:tr("Surveillance"), degraded:tr("Modèle à consolider"), "measurement pulses":tr("Impulsions de mesure")} as Record<string,string>)[String(learningStage)] ?? learningStage)}</strong>` : nothing}</div>
-          ${this.learningProgress(d)}
+          <div class="flex spread"><h3>${summary ? tr("Apprentissage SmartPI") : monitoring ? tr("Surveillance du modèle") : tr("Apprentissage du modèle")}</h3>
+            ${stageLabel === null ? nothing : html`<strong>${stageLabel}</strong>`}</div>
+          ${summary ? html`<div class="learning-summary">
+            ${summary.progress === null ? nothing : html`
+              <div class="learning-step-progress"><span>${tr("Progression de l’étape")}</span><strong aria-hidden="true">${display(summary.progress, " %")}</strong></div>
+              <progress max="100" .value=${summary.progress} aria-label=${tr("Progression de l’étape")}></progress>`}
+            ${summary.activity === null ? nothing : html`<p>${summary.activity}</p>`}
+            ${summary.waiting === null ? nothing : html`<p>${tr("Attente · {0}", summary.waiting)}</p>`}
+          </div>
+          <details class="learning-details"><summary>${tr("Mesures conservées et diagnostics")} <span class="chevron" aria-hidden="true">⌄</span></summary>
+            ${measurements}${learningDetails}
+          </details>` : html`${measurements}
           ${monitoring && !v1 ? html`<p class="muted small">${tr("Collecte initiale achevée · le modèle reste sous surveillance.")}</p>
-            <details class="learning-details"><summary>${tr("Mesures, fiabilité et motifs")} <span class="chevron" aria-hidden="true">⌄</span></summary>${learningDetails}</details>` : learningDetails}
+            <details class="learning-details"><summary>${tr("Mesures, fiabilité et motifs")} <span class="chevron" aria-hidden="true">⌄</span></summary>${learningDetails}</details>` : learningDetails}`}
         </section>` : nothing}
       </section>
       <smartpi-visual-diagnostics tabindex="-1" .hass=${this.hass} .diagnostic=${d} .session=${this.sessionHistory.get(d.entityId)}></smartpi-visual-diagnostics>
@@ -361,7 +383,8 @@ export class SmartPIDashboardPanel extends LitElement {
 
   private comparisonRoom(d: SmartPIDiagnostic) {
     const phase = at(d.live, "control.phase");
-    const reason = at(d.live, "learning.block_reason");
+    const summary = learningSummary(d.live);
+    const reason = summary ? summary.waiting : diagnosticLabel(at(d.live, "learning.block_reason"));
     const applied = num(at(d.live, "power.applied_percent"));
     return {
       id: d.entityId, name: d.name, unit: d.temperatureUnit ?? null,
@@ -371,7 +394,7 @@ export class SmartPIDashboardPanel extends LitElement {
         setpoint: num(at(d.live, setpointPath(d))),
         applied: applied !== null && applied >= 0 && applied <= 100 ? applied : null,
         phase: d.available ? typeof phase === "string" && phase.trim() ? phase : null : tr("Diagnostic indisponible"),
-        reason: d.available && typeof reason === "string" && reason.trim() ? reason : null,
+        reason: d.available ? reason : null,
         published: d.available ? timestamp(d.lastUpdated) : null,
       },
     };
@@ -448,6 +471,9 @@ export class SmartPIDashboardPanel extends LitElement {
     .tile-command{border-top:1px solid var(--divider-color);padding-top:var(--ha-space-2,8px)}
     .tile-status{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
     .learning-details{border-top:1px solid var(--divider-color);padding-top:12px}.learning-details summary{font-size:13px;min-height:30px}
+    .learning-summary{display:grid;gap:var(--ha-space-2,8px);margin-block-end:var(--ha-space-3,12px);overflow-wrap:anywhere}
+    .learning-summary p{margin:0;color:var(--secondary-text-color)}
+    .learning-step-progress{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:var(--ha-space-2,8px)}
     .big{font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-bold,700);font-variant-numeric:tabular-nums}
     .tile-bottom{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
     .hero,.surface{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px}

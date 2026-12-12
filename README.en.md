@@ -7,11 +7,13 @@ A native Home Assistant sidebar panel for monitoring each SmartPI thermostat, in
 ## Compatibility
 
 - **Home Assistant 2026.11.0 or later** and an administrator account to open the panel.
-- SmartPI **1.0, including 1.0.1**, and older releases that publish Diagnostics schema 2 with `live` and `history` blocks.
+- SmartPI **1.1 and 1.0.x**, plus older releases that publish Diagnostics schema 2 with `live` and `history` blocks.
 - French and English follow the Home Assistant profile language. Other languages use the English interface with the profile’s regional formats.
 - Recorder is optional. If history is unavailable, the panel offers observations from the current session.
 
 With SmartPI 1.0, the panel displays the published setpoint, anticipated temperature, P/I terms, outdoor feedforward, emitter response and pulse calibration when available. Filtered setpoint, FF2/FF3 and Thermal Twin details remain available for older publications that contain them.
+
+With SmartPI 1.1, the overview displays the published learning step, progress, current activity and what learning is waiting for. The learning details show the retained A/B measurements.
 
 ## Views
 
@@ -25,7 +27,7 @@ With SmartPI 1.0, the panel displays the published setpoint, anticipated tempera
 
 ## Data sources
 
-The panel uses SmartPI diagnostics published in Home Assistant. `attributes.live` contains the current report, and `attributes.history` provides the fields read through the official Recorder command. Session observations and Recorder history stay separate. Missing data are shown as gaps.
+The panel uses SmartPI diagnostics published in Home Assistant. `attributes.live` contains the current report, and `attributes.history` provides the fields read through the official Recorder command. Session observations and Recorder history stay separate. Dotted links mark Recorder publications more than 10 and up to 30 minutes apart. **Data quality** counts missing values per series and lets you zoom to the longest interval.
 
 **The dashboard does not read or modify internal `.storage` files.** Showing the exact date range of retained B measurements and the full quiet-period history requires SmartPI to publish those values.
 

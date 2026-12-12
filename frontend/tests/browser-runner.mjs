@@ -175,6 +175,55 @@ try {
     c.remove();return valid;
   `);
   assert.ok(checks.chartContinuity,'Charts and thermal phases must stop at missing data, long gaps, unit or context changes');
+  checks.recorderSparseLinks = await run(`
+    const c = document.createElement('smartpi-time-chart');
+    c.range = [0, 3600];
+    c.curves = [
+      {label: 'Température', path: 'temperature.indoor', unit: '°C', color: '#2689ca'},
+      {label: 'Consigne', path: 'temperature.setpoint', unit: '°C', color: '#9562bd', step: true},
+    ];
+    p.shadowRoot.append(c);
+    const sample = (time, indoor, setpoint = 19, options = {}) => ({
+      time, state: 'stable', unit: '°C', context: 'room-a',
+      history: {temperature: {indoor, setpoint}}, live: {}, ...options,
+    });
+    const links = async (samples, recorder, hideSetpoint = false) => {
+      c.samples = samples; c.recorder = recorder; await c.updateComplete;
+      if (hideSetpoint) c.shadowRoot.querySelectorAll('.series-controls button')[1].click();
+      const {ctx} = c.plot;
+      const lineTo = ctx.lineTo;
+      const colors = [];
+      ctx.lineTo = function(...args) {
+        const [dash, space] = this.getLineDash();
+        if (dash === 3 * devicePixelRatio && space === 4 * devicePixelRatio) colors.push(this.strokeStyle);
+        lineTo.apply(this, args);
+      };
+      try {
+        c.plot.redraw(true, false);
+        await Promise.resolve();
+      } finally { ctx.lineTo = lineTo; }
+      if (hideSetpoint) c.shadowRoot.querySelectorAll('.series-controls button')[1].click();
+      return colors;
+    };
+    const endpoints = [sample(100, 19.3), sample(1900, 19.1)];
+    const recorded = (await links(endpoints, true)).join(',') === '#2689ca,#9562bd'
+      && c.plot.data[0].join(',') === '100,1900';
+    const changedSetpoint = (await links([endpoints[0], sample(1900, 19.1, 17)], true)).join(',') === '#2689ca';
+    const hidden = (await links(endpoints, true, true)).join(',') === '#2689ca';
+    const session = (await links(endpoints, false)).length === 0;
+    const long = (await links([endpoints[0], sample(1901, 19.1)], true)).length === 0;
+    const unit = (await links([endpoints[0], sample(1900, 65, 66, {unit: '°F'})], true)).length === 0;
+    const context = (await links([endpoints[0], sample(1900, 19.1, 19, {context: 'room-b'})], true)).length === 0;
+    const inactive = (await links([endpoints[0], sample(1900, 19.1, 19, {state: 'inactive'})], true)).length === 0;
+    const missing = (await links([endpoints[0], sample(1000, null, null), endpoints[1]], true)).length === 0;
+    const legacy = (await links(endpoints.map(s => {
+      const {indoor, setpoint} = s.history.temperature;
+      return {...s, history: {temperature: {indoor}, setpoint: {filtered_setpoint: setpoint}}};
+    }), true)).join(',') === '#2689ca';
+    c.remove();
+    return {recorded, changedSetpoint, hidden, session, long, unit, context, inactive, missing, legacy};
+  `);
+  assert.ok(Object.values(checks.recorderSparseLinks).every(Boolean), JSON.stringify(checks.recorderSparseLinks));
   checks.chartContextLayout = await run(`
     const c=document.createElement('smartpi-time-chart');c.style.cssText='display:block;width:600px';
     c.range=[100,200];c.curves=[{label:'Température',path:'temperature.indoor',unit:'°C',color:'#2689ca'}];
@@ -1271,6 +1320,96 @@ try {
   `);
   assert.ok(Object.values(checks.learningBarsAndLocales).every(Boolean), JSON.stringify(checks.learningBarsAndLocales));
 
+  checks.smartpi11Summary = await run(`
+    const hass = fixture.language('fr-FR');
+    const attrs = hass.states['sensor.atelier'].attributes;
+    const live = attrs.live;
+    live.summary = {step: 'learning', step_progress_percent: 0, activity: 'approaching setpoint', waiting_for: 'setpoint changes'};
+    Object.assign(live.learning, {stage: 'learning', block_reason: null, last_reason: 'skip: waiting for water sample'});
+    live.learning.start.stage_limit = 'no values kept in 3 days';
+    live.valve = {opening_remap_compensated: false};
+    p.hass = hass; await p.updateComplete;
+    const panel = p.shadowRoot;
+    const area = () => panel.querySelector('.learning-summary');
+    const field = path => panel.querySelector('[title="' + path + '"]');
+    const bar = area().querySelector('progress');
+    const learning = bar.value === 0 && bar.getAttribute('aria-label') === 'Progression de l’étape'
+      && area().textContent.includes('Changements de consigne') && area().textContent.includes('Approche de la consigne')
+      && !panel.querySelector('.learn > details').open && !!panel.querySelector('.learn details [data-learning="A"]');
+    const details = field('valve.opening_remap_compensated').textContent.includes('Non')
+      && field('learning.start.stage_limit').textContent.includes('trois jours')
+      && field('learning.last_reason').textContent.includes('échantillon');
+    const comparison = panel.querySelector('smartpi-room-comparison');
+    await comparison.updateComplete;
+    const overview = comparison.rooms.find(room => room.id === 'sensor.atelier').reading.reason === 'Changements de consigne';
+    live.valve.opening_remap_compensated = true;
+    live.summary = {step: 'ready', activity: 'at setpoint', step_progress_percent: null, waiting_for: null};
+    live.learning.block_reason = 'heating unavailable';
+    p.hass = {...hass, locale: {language: 'en-US'}}; await p.updateComplete;
+    const ready = !area().querySelector('progress') && area().textContent.includes('At setpoint')
+      && !area().textContent.includes('Heating unavailable')
+      && panel.querySelector('.learn').textContent.includes('Model ready')
+      && field('learning.block_reason').textContent.includes('Heating unavailable')
+      && field('valve.opening_remap_compensated').textContent.includes('Yes');
+    delete live.summary;
+    delete live.learning.start.stage_limit;
+    delete live.valve;
+    p.hass = {...hass}; await p.updateComplete;
+    const fallback = !area() && !field('learning.start.stage_limit') && !field('valve.opening_remap_compensated')
+      && panel.querySelector('.learn').textContent.includes('Collecte du modèle');
+    live.summary = {step: 'learning', step_progress_percent: 85, activity: 'approaching setpoint', waiting_for: 'setpoint changes'};
+    live.learning.block_reason = null;
+    const now = Date.now() / 1000;
+    const third = {lu: now - 20, s: 'stable', a: {schema_version: 2, history: {...attrs.history,
+      learning: {stage: 'learning', block_reason: null, last_reason: 'skip: waiting for water sample'}}}};
+    p.hass = {...hass, callWS: async message => {
+      const rows = await hass.callWS(message);
+      if (third.lu >= Date.parse(message.start_time) / 1000 && third.lu <= Date.parse(message.end_time) / 1000)
+        rows['sensor.atelier'].push(third);
+      return rows;
+    }};
+    v.tab = 'evolution'; v.preferSession = false;
+    await p.updateComplete; await v.updateComplete; await v.load(); await v.updateComplete;
+    const mixed = v.recorder.length === 3 && v.recorder[0].history.setpoint.filtered_setpoint != null
+      && v.recorder[1].history.temperature.setpoint != null && v.recorder[2].history.learning.stage === 'learning'
+      && v.recorder.every(sample => !sample.live.summary);
+    return {learning, details, overview, ready, fallback, mixed};
+  `);
+  assert.ok(Object.values(checks.smartpi11Summary).every(Boolean), JSON.stringify(checks.smartpi11Summary));
+  await run("p.shadowRoot.querySelector('.learn > details > summary').focus();");
+  await send("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r"});
+  await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+  checks.smartpi11Summary.keyboard = await run(`
+    const details = p.shadowRoot.querySelector('.learn > details');
+    const focused = p.shadowRoot.activeElement === details.querySelector('summary');
+    const opened = details.open;
+    details.open = false;
+    return focused && opened;
+  `);
+  assert.ok(checks.smartpi11Summary.keyboard);
+  for (const theme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: theme}]});
+    for (const [width, height] of [[1440, 1000], [390, 844], [320, 844]]) {
+      await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: width < 500});
+      assert.ok(await run(`
+        const area = p.shadowRoot.querySelector('.learning-summary');
+        area.scrollIntoView({block: 'center'});
+        const color = getComputedStyle(area.querySelector('p')).color;
+        const bounds = area.getBoundingClientRect();
+        return color === getComputedStyle(document.documentElement).getPropertyValue('--secondary-text-color').trim()
+          .replace(/^#(..)(..)(..)$/, (_, ...hex) => 'rgb(' + hex.slice(0, 3).map(value => parseInt(value, 16)).join(', ') + ')')
+          && bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+      `), "SmartPI 1.1 summary layout " + theme + " " + width);
+      if (width === 390) {
+        const shot = await send("Page.captureScreenshot", {format: "png"});
+        await writeFile(output + "/smartpi11-summary-" + theme + ".png", Buffer.from(shot.data, "base64"));
+      }
+    }
+  }
+  await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: "light"}]});
+  await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+  await run("p.hass = fixture.language('en-US'); await p.updateComplete; await v.updateComplete;");
+
   checks.deadband = await run(`
     p.hass = fixture.language('en-US'); await p.updateComplete;
     v.tab = 'evolution';
@@ -1380,6 +1519,87 @@ try {
     return {stateLanes: !!stateLanes, aligned, inspection, model: !!model, roomOverview, selected};
   `);
   assert.ok(Object.values(checks.supervisionUpgrade).every(Boolean), JSON.stringify(checks.supervisionUpgrade));
+  checks.recorderChartSources = await run(`
+    v.followNow = false;
+    const time = v.range[1] - 25;
+    const samples = [time - 1200, time].map((time, index) => ({time, state: 'stable', live: {}, history: {
+      temperature: {indoor: 19 + index / 10, setpoint: 20, anticipated: 19.5},
+      power: {command_percent: 8, applied_percent: 8, p_percent: 5, i_percent: 0},
+      control: {phase: 'Stable', kp: 0.1, ki: 0.005},
+      model: {a: 0.012, b: 0.00042, dead_time_s: 20, response_time_constant_s: 90},
+      water: {water_temperature: 30},
+    }}));
+    v.recorderEntity = v.diagnostic.entityId;
+    v.recorder = samples;
+    v.session = samples;
+    v.piMemoryOpen = true;
+    const result = {};
+    for (const [source, recorder] of [['Recorder', true], ['Session', false]]) {
+      v.preferSession = !recorder;
+      for (const tab of ['evolution', 'regulation', 'learning', 'model']) {
+        v.tab = tab; await v.updateComplete;
+        const charts = [...root.querySelectorAll('smartpi-time-chart')];
+        result[source + ' ' + tab] = charts.length > 0 && charts.every(chart => chart.recorder === recorder);
+      }
+    }
+    return result;
+  `);
+  assert.ok(Object.values(checks.recorderChartSources).every(Boolean), JSON.stringify(checks.recorderChartSources));
+  await run(`
+    p.selectedId = 'sensor.atelier';
+    const hass = fixture.language('fr-FR');
+    hass.states['sensor.atelier'].attributes.live.room_model = {forecast_checks: {'1h': 0, '6h': 0}};
+    p.hass = hass; await p.updateComplete; await v.updateComplete; await v.load();
+    v.tab = 'evolution';
+    v.followNow = false;
+    v.preferSession = false;
+    const start = Date.parse('2026-12-10T18:00:00Z') / 1000;
+    v.range = [start, start + 3600];
+    v.recorderEntity = v.diagnostic.entityId;
+    const sample = (offset, indoor, setpoint) => ({time: start + offset, state: 'stable', history: {
+      temperature: {indoor, setpoint}, power: {applied_percent: 0},
+    }, live: {}});
+    v.recorder = [
+      {time: start + 60, state: 'stable', history: {temperature: {indoor: 18}, setpoint: {filtered_setpoint: 19}}, live: {}},
+      sample(300, 18.5, 19), sample(900, null, null), sample(1500, 0, 0), sample(1560, 18.8, 19),
+    ];
+    await v.updateComplete;
+    root.querySelector('.quality-panel summary').focus();
+  `);
+  const enter = async () => {
+    await send("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r"});
+    await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+  };
+  await enter();
+  checks.seriesQuality = await run(`
+    await v.updateComplete;
+    const row = path => root.querySelector('.quality-panel tr[data-path="' + path + '"]');
+    const count = path => row(path).querySelector('td').textContent.trim();
+    const control = row('temperature.indoor').querySelector('button');
+    const counts = count('temperature.indoor') === '1 / 5' && count('temperature.setpoint') === '1 / 4'
+      && count('setpoint.filtered_setpoint') === '0 / 1' && count('power.applied_percent') === '1 / 5';
+    const longest = control.textContent === '20 min' && control.getAttribute('aria-label').includes('Intérieure mesurée');
+    const dates = root.querySelector('.tracking-observed').textContent.includes('Couples observés du');
+    const responsive = document.documentElement.scrollWidth <= innerWidth;
+    control.focus();
+    return {counts, longest, dates, responsive};
+  `);
+  await enter();
+  checks.seriesQuality.focusedInterval = await run(`
+    await v.updateComplete;
+    const start = Date.parse('2026-12-10T18:00:00Z') / 1000;
+    return v.range[0] === start + 180 && v.range[1] === start + 1620
+      && root.activeElement.id === 'history-source' && root.activeElement.textContent.includes('Recorder')
+      && root.querySelector('.tracking-observed').textContent.includes('Couples observés du');
+  `);
+  checks.seriesQuality.forecastCounts = await run(`
+    v.tab = 'model'; await v.updateComplete;
+    const quality = root.querySelector('.forecast-quality');
+    const first = quality?.querySelector('tbody tr');
+    return first?.cells[1].textContent === '—' && first.cells[3].textContent === '0'
+      && quality.textContent.includes('Comparaisons conservées') && quality.textContent.includes('zoom historique ne change pas les scores');
+  `);
+  assert.ok(Object.values(checks.seriesQuality).every(Boolean), JSON.stringify(checks.seriesQuality));
 
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(

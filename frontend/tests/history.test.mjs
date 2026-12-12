@@ -5,6 +5,7 @@ import {
   observedEvents,
   learningMarks,
   observedTracking,
+  seriesAvailability,
   valueAt,
   SessionHistory,
   normalize,
@@ -36,15 +37,29 @@ test("tracking describes complete publications without weighting them by time", 
     row(8, "unavailable"), point(100, null), point(3604, 18),
   ]);
   assert.deepEqual(observedTracking(burst), {
-    pairs: 5, signedMedian: 0, absoluteMedian: 0, largestInterval: 3600,
+    pairs: 5, signedMedian: 0, absoluteMedian: 0, largestInterval: 3600, firstTime: 1, lastTime: 3604,
   });
   const opposite = decodeRows([point(1, 22), point(2, 18)]);
   assert.deepEqual(observedTracking(opposite), {
-    pairs: 2, signedMedian: 0, absoluteMedian: 2, largestInterval: 1,
+    pairs: 2, signedMedian: 0, absoluteMedian: 2, largestInterval: 1, firstTime: 1, lastTime: 2,
   });
   assert.deepEqual(observedTracking(decodeRows([point(1, 20), point(2, 20, null)])), {
-    pairs: 1, signedMedian: null, absoluteMedian: null, largestInterval: null,
+    pairs: 1, signedMedian: null, absoluteMedian: null, largestInterval: null, firstTime: 1, lastTime: 1,
   });
+});
+test("series availability counts zero, retains missing rows and omits unrelated schema generations", () => {
+  const samples = decodeRows([
+    row(100, "stable", {temperature: {indoor: 18}, setpoint: {filtered_setpoint: 19}}),
+    row(200, "stable", {temperature: {indoor: 0, setpoint: 0}}),
+    row(300, "unavailable"),
+    row(1200, "stable", {temperature: {indoor: null, setpoint: null}}),
+    row(2000, "stable", {temperature: {indoor: 19, setpoint: 20}}),
+    row(3000, "stable", {temperature: {indoor: 22, setpoint: 20}}),
+  ]);
+  samples.at(-1).unit = "°F";
+  assert.deepEqual(seriesAvailability(samples, "temperature.indoor"), {present: 4, missing: 2, longest: [200, 2000]});
+  assert.deepEqual(seriesAvailability(samples, "temperature.setpoint", true), {present: 3, missing: 1, longest: [200, 2000]});
+  assert.deepEqual(seriesAvailability(samples, "setpoint.filtered_setpoint", false), {present: 1, missing: 0, longest: null});
 });
 test("compressed Recorder shape, sorting, duplicates, zeros, missing values and explicit gaps", () => {
   const samples = decodeRows([

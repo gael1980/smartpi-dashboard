@@ -7,11 +7,13 @@ Panneau de supervision SmartPI dans la barre latérale de Home Assistant. Il per
 ## Compatibilité
 
 - Home Assistant **2026.11.0 ou ultérieur** et un compte administrateur pour ouvrir le panneau.
-- SmartPI **1.0, dont 1.0.1**, et les versions antérieures qui publient le schéma Diagnostics v2 avec les blocs `live` et `history`.
+- SmartPI **1.1 et 1.0.x**, ainsi que les versions antérieures qui publient le schéma Diagnostics v2 avec les blocs `live` et `history`.
 - Français et anglais selon la langue du profil Home Assistant. Les autres langues utilisent l’interface anglaise avec le format régional du profil.
 - Recorder est facultatif. Si son historique est absent ou inaccessible, le panneau propose les observations de la session en cours.
 
 Avec SmartPI 1.0, le panneau présente la consigne publiée, la température anticipée, les termes P/I, le feedforward extérieur, la réponse de l’émetteur et la calibration par impulsions selon les champs disponibles. Les détails de consigne filtrée, FF2/FF3 et Thermal Twin restent accessibles sur les publications antérieures qui les contiennent.
+
+Avec SmartPI 1.1, l’aperçu affiche l’étape, la progression, l’activité et l’attente publiées par SmartPI. Les mesures A/B restent dans les détails de l’apprentissage.
 
 ## Les vues
 
@@ -25,7 +27,7 @@ Avec SmartPI 1.0, le panneau présente la consigne publiée, la température ant
 
 ## Sources des données
 
-Le Dashboard utilise les diagnostics SmartPI publiés par Home Assistant. `attributes.live` contient l’état actuel et `attributes.history` fournit les champs archivés via la commande officielle Recorder. Les observations de session restent séparées de Recorder. Les lacunes restent visibles.
+Le Dashboard utilise les diagnostics SmartPI publiés par Home Assistant. `attributes.live` contient l’état actuel et `attributes.history` fournit les champs archivés via la commande officielle Recorder. Les observations de session restent séparées de Recorder. Les pointillés signalent des publications Recorder espacées de plus de 10 et jusqu’à 30 minutes. Le volet **Qualité des données** dénombre les valeurs absentes par série et permet de zoomer sur le plus long intervalle.
 
 **Le Dashboard ne lit ni ne modifie les fichiers internes de `.storage`.** La plage exacte des mesures B retenues et la liste complète des périodes calmes nécessiteraient leur publication par SmartPI.
 

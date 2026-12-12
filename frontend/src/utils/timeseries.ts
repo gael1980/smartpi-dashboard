@@ -10,6 +10,7 @@ import {
   type SmartPIDiagnostic,
 } from "../adapter";
 import {tr, N_, locale} from "../i18n";
+import {diagnosticLabel} from "./smartpi-explanations";
 
 export const HISTORY_PATHS = [
   "temperature.indoor",
@@ -153,6 +154,36 @@ export function valueAt(s: Sample, path: string): number | null {
     return num(reliableValue(s.live, path.slice(5)));
   return num(at(s.history, path));
 }
+
+/** Counts publications and measures spacing between valid values in a single context. */
+export function seriesAvailability(samples: readonly Sample[], path: string, v1?: boolean) {
+  let present = 0, missing = 0;
+  let previous: Sample | undefined;
+  let longest: [number, number] | null = null;
+  for (const sample of samples) {
+    if (["inactive", "unavailable", "unknown"].includes(sample.state)) {
+      if (v1 === undefined) missing++;
+      continue;
+    }
+    if (v1 !== undefined && isSmartPIV1(sample) !== v1) {
+      previous = undefined;
+      continue;
+    }
+    if (previous && !sameSampleContext(previous, sample)) previous = undefined;
+    if (valueAt(sample, path) === null) {
+      missing++;
+      continue;
+    }
+    present++;
+    if (previous && sample.time > previous.time &&
+        (longest === null || sample.time - previous.time > longest[1] - longest[0])) {
+      longest = [previous.time, sample.time];
+    }
+    previous = sample;
+  }
+  return {present, missing, longest};
+}
+
 function median(values: number[]): number | null {
   if (values.length < 2) return null;
   values.sort((a, b) => a - b);
@@ -185,6 +216,8 @@ export function observedTracking(samples: readonly Sample[]) {
     signedMedian: compatible ? median(errors) : null,
     absoluteMedian: compatible ? median(absolute) : null,
     largestInterval: compatible ? largestInterval : null,
+    firstTime: first?.time ?? null,
+    lastTime: previous,
   };
 }
 export interface StateSegment {
@@ -250,7 +283,7 @@ export function observedEvents(samples: Sample[]): DiagnosticEvent[] {
     const v1 = isSmartPIV1(b);
     for (const [path, label] of [
       ["control.saturation_state", tr("Saturation")],
-      ...(v1 ? [["learning.block_reason", tr("Motif de pause")], ["calibration.state", tr("Calibration")]] : [["feedforward.ff3_status", "FF3"], ["autocalib.state", tr("Autocalibration")]]),
+      ...(v1 ? [["learning.block_reason", tr("Situation signalée")], ["calibration.state", tr("Calibration")]] : [["feedforward.ff3_status", "FF3"], ["autocalib.state", tr("Autocalibration")]]),
       ["control.in_deadtime_window", tr("Temps mort")],
       ["learning.last_reason", tr("Apprentissage")],
       ["governance.thermal_update_reason", tr("Gouvernance")],
@@ -269,7 +302,7 @@ export function observedEvents(samples: Sample[]): DiagnosticEvent[] {
       )
         events.push({
           time: b.time,
-          label: `${label} : ${String(next)}`,
+          label: `${label} : ${path.startsWith("learning.") ? diagnosticLabel(next) ?? String(next) : String(next)}`,
           provenance: tr("Comparaison des champs publiés dans cette source : {0}.", path),
         });
     }

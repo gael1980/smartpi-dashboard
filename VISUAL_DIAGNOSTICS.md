@@ -59,6 +59,18 @@ Le bouton d’observation en session ouvre les données capturées pendant que
 le Dashboard est ouvert, sans reporter l’instantané sur les publications
 passées. Voir le [code de la bande morte de SmartPI 1.0.1](https://github.com/KipK/vtherm_smartpi/blob/1.0.1/custom_components/vtherm_smartpi/smartpi/deadband.py).
 
+## SmartPI 1.1.0
+
+| Vue / donnée | Publication SmartPI 1.1 | Repli sur les anciens diagnostics v2 |
+| --- | --- | --- |
+| Aperçu de l’apprentissage | Dans `live.summary`, `step`, `step_progress_percent`, `activity` et `waiting_for`. La progression est celle de l’étape publiée. Une valeur nulle laisse la barre masquée. Les barres A/B dans les détails représentent les mesures conservées. | Étape, compteurs et situation issus de `live.learning` selon les champs disponibles. |
+| Situation d’apprentissage | `live.learning.block_reason` peut signaler une chauffe indisponible ou l’attente du premier échantillon d’eau. Le libellé décrit la situation publiée, car ces codes ne signifient pas une pause complète. `live.learning.start.stage_limit` indique l’arrêt des impulsions après trois jours sans mesure conservée. | Le motif publié reste lisible. Le détail de limite d’impulsions apparaît quand le champ est présent. |
+| Vanne | `live.valve.opening_remap_compensated` est un booléen facultatif. Le panneau affiche Oui ou Non lorsqu’il est publié. | Pas de détail de compensation à partir d’un champ absent. |
+| Santé du modèle et historique | Confiance depuis `live.model`, séries depuis `history.model`, `tau_min` sous réserve de `tau_reliable`. Le modèle de pièce dépend de sa propre publication. Pendant la coupure de protection, la consigne affichée est celle publiée dans `temperature.setpoint` pour ce calcul. | Le décodage reste propre à chaque point Recorder. La synthèse du direct ne remplit aucune donnée historique. |
+
+[Contrat de diagnostic SmartPI 1.1.0](https://github.com/KipK/vtherm_smartpi/blob/1.1.0/documentation/fr/diagnostics.md) ·
+[Publication SmartPI 1.1.0](https://github.com/KipK/vtherm_smartpi/releases/tag/1.1.0).
+
 ## SmartPI 1.0.0 et publications antérieures
 
 [L’inventaire par champ](docs/SMARTPI_FIELD_COMPATIBILITY.md) indique ce qui est
@@ -135,14 +147,29 @@ ne transforme pas le schéma du régulateur courant en historique.
 | Régulation : demande et sortie | `history.power.command_percent`, `history.power.applied_percent` | La demande reste non écrêtée ; sortie valide entre 0 et 100 %. Les deux courbes sont absentes si le couple est incomplet. La zone entre elles n’est ni une énergie perdue ni une cause d’écart ; les escaliers ne sont pas des mesures intermédiaires. |
 | Santé du modèle : parcours A/B | `history.model.a`, `history.model.b` | Couples publiés simultanément, dans l’ordre des publications. Les répétitions consécutives sont regroupées avec leurs dates et effectifs ; elles ne deviennent pas un compteur de mises à jour acceptées. La confiance actuelle ne qualifie pas rétroactivement ces points. |
 
-Les tracés demande/sortie et A/B sont coupés aux données manquantes ou
-indisponibles et aux interruptions supérieures à 10 min. Aucun point n’est ajouté
-pour remplir un trou. Pour les vues XY, au-delà de 600 points, le nuage conserve
+Les courbes temporelles et la zone demande/sortie sont coupées aux données
+manquantes ou indisponibles, aux changements d’unité ou de contexte et entre
+publications espacées de plus de 10 min. Sur les courbes numériques Recorder,
+un trait en pointillés peut relier deux publications adjacentes et valides
+espacées de plus de 10 min et de 30 min au plus. Les courbes en escalier
+relient uniquement deux valeurs identiques. Les pointillés n’ajoutent aucun
+échantillon, n’étendent aucune zone colorée et ne comptent pas dans les mesures.
+La session, la chronologie des états et le parcours A/B gardent leur seuil de
+10 min. Pour les vues XY, au-delà de 600 points, le nuage conserve
 600 publications réparties dans la fenêtre, extrémités comprises ; le parcours
 garde les 600 derniers couples distincts. Effectifs, réduction et dates sont
 affichés. Les tables paginées et la sélection clavier portent sur ces points
 affichés. Zoomer permet d’examiner une période plus courte ; cliquer ou sélectionner
 un point du nuage ouvre l’inspection de sa publication dans Supervision.
+
+« Qualité des données » compte les valeurs absentes par série dans la source et
+la fenêtre affichées. Les séries propres à une génération comptent uniquement
+les publications de cette génération. Un bouton cadre les deux dates du plus
+long intervalle entre valeurs disponibles de même contexte. Le résumé de l’écart
+date le premier et le dernier couple valide, sans convertir cet intervalle en
+durée de confort. Les RMSE du modèle de pièce et leurs effectifs par horizon
+viennent du dernier instantané SmartPI. Le diagnostic ne date pas les
+comparaisons conservées et le zoom Recorder ne recalcule pas ces scores.
 
 Le nuage conserve la convention °C des graphiques historiques existants ; ce
 n’est pas une extension complète de leur compatibilité °F. A est libellé

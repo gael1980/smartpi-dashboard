@@ -29,12 +29,78 @@ const codes: Record<string, string> = translatedTable({
   "skip: delta too small": N_("Observation non retenue : variation thermique trop faible"),
   "skip: slope outlier": N_("Observation non retenue : pente atypique"),
   "skip: low excitation (u mid)": N_("Observation non retenue : excitation insuffisante"),
+  "waiting for water sample": N_("En attente d’un échantillon de température d’eau"),
+  paused: N_("Apprentissage en pause"),
+  disturbance: N_("Perturbation détectée"),
+  "heating unavailable": N_("Chauffage indisponible"),
+  "water temperature missing": N_("Température de l’eau indisponible"),
+  "skip: waiting for water sample": N_("Observation ignorée en attendant un échantillon de température d’eau"),
+  "skip: heating unavailable for most of the window": N_("Chauffage indisponible pendant la majeure partie de l’observation"),
+  "no values kept in 3 days": N_("Impulsions arrêtées après trois jours sans mesure conservée"),
   "power not constant": N_("Commande non constante"), "passive baseline not settled": N_("Référence passive non stabilisée"),
   "no outdoor temperature": N_("Température extérieure absente"), "late crossings insufficient": N_("Changements de niveau tardifs insuffisants"),
   "no baseline crossing": N_("Aucun changement de niveau dans la référence"), "passive slope unknown": N_("Pente passive inconnue"),
   "no active response": N_("Aucune réponse active exploitable"), "intercept not resolvable": N_("Délai non identifiable"),
   estimated: N_("Estimation obtenue"), "episode interrupted by restart": N_("Épisode interrompu par un redémarrage"),
 });
+
+const summarySteps = translatedTable({
+  discovery: N_("Découverte"), learning: N_("Collecte du modèle"),
+  ready: N_("Modèle prêt"), "to confirm": N_("Modèle à consolider"),
+});
+const summaryActivities = translatedTable({
+  off: N_("Arrêt"),
+  "waiting for the room temperature": N_("Attente de la température intérieure"),
+  "calibration pulse": N_("Impulsion de calibration"),
+  "measurement pulse": N_("Impulsion de mesure"),
+  "discovery cycle": N_("Cycle de découverte"),
+  "power cut": N_("Coupure de chauffe"),
+  "full power": N_("Pleine puissance"),
+  "at setpoint": N_("À la consigne"),
+  "approaching setpoint": N_("Approche de la consigne"),
+});
+const summaryWaits = translatedTable({
+  paused: N_("Apprentissage en pause"),
+  disturbance: N_("Perturbation détectée"),
+  "heating unavailable": N_("Chauffage indisponible"),
+  "water temperature missing": N_("Température de l’eau indisponible"),
+  "waiting for water sample": N_("Premier échantillon de température d’eau"),
+  "outdoor temperature": N_("Température extérieure"),
+  "larger temperature changes": N_("Variations de température plus marquées"),
+  "clearer heating response": N_("Réponse de chauffe plus nette"),
+  "night or cloudy period": N_("Nuit ou période nuageuse"),
+  "room settling": N_("Stabilisation de la pièce"),
+  "confirming measurement": N_("Mesure de confirmation"),
+  "larger indoor-outdoor difference": N_("Écart intérieur–extérieur plus important"),
+  "steady setpoint": N_("Consigne stable"),
+  "steady heating": N_("Chauffe stable"),
+  "setpoint changes": N_("Changements de consigne"),
+  "consistent measurements": N_("Mesures cohérentes"),
+  "hotter water": N_("Eau plus chaude"),
+  "next heating stop": N_("Prochain arrêt de chauffe"),
+});
+
+export function diagnosticLabel(value: unknown, labels: Readonly<Record<string, string>> = codes): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (Object.hasOwn(labels, value)) return labels[value];
+  return value.length > 300 ? value.slice(0, 300) + "…" : value;
+}
+
+/** Present the optional live summary without rebuilding progress from the A/B counters. */
+export function learningSummary(live: Rec) {
+  const summary = at(live, "summary");
+  if (!record(summary)) return null;
+  const step = diagnosticLabel(summary.step, summarySteps);
+  const activity = diagnosticLabel(summary.activity, summaryActivities);
+  const waiting = diagnosticLabel(summary.waiting_for, summaryWaits);
+  const percent = num(summary.step_progress_percent);
+  const progress = percent !== null && percent >= 0 && percent <= 100 ? percent : null;
+  if (step === null && activity === null && waiting === null && progress === null) return null;
+  return {
+    step, activity, progress,
+    waiting: summary.waiting_for === undefined ? diagnosticLabel(at(live, "learning.block_reason")) : waiting,
+  };
+}
 
 /** Only exact, source-verified codes are interpreted. Future codes stay visible. */
 export function publishedCode(value: unknown): string {

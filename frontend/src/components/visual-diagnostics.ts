@@ -12,9 +12,10 @@ import {
   type SmartPIDiagnostic,
 } from "../adapter";
 import { readHistory, type HistoryConnection } from "../services/history";
-import { RecorderFormatError, usable, learningMarks, observedEvents, observedTracking, stateSegments, timestamp, valueAt, archivedUnit, compatibleSampleUnits, type LearningMark, type Sample } from "../utils/timeseries";
+import { RecorderFormatError, usable, learningMarks, observedEvents, observedTracking, seriesAvailability, stateSegments, timestamp, valueAt, archivedUnit, compatibleSampleUnits, type LearningMark, type Sample } from "../utils/timeseries";
 import { roomForecastScores } from "../utils/evidence";
 import { ControlPresentation } from "../utils/control";
+import { diagnosticLabel } from "../utils/smartpi-explanations";
 import "./time-chart";
 import {archivedDiagnostic} from "../utils/archived-diagnostic";
 import "./control-diagram";
@@ -99,6 +100,7 @@ export class VisualDiagnostics extends LitElement {
   @state() private replay = false;
   @state() private livePublicationMissing = false;
   @state() private deadbandOpen = false;
+  @state() private qualityOpen = false;
   @state() private piMemoryOpen = false;
   @state() private block?: "pi" | "ff" | "model";
 
@@ -278,7 +280,7 @@ export class VisualDiagnostics extends LitElement {
     }
   }
   private trackingPanel(tracking: ReturnType<typeof observedTracking>, total: number, unit: string, v1: boolean) {
-    const { pairs, signedMedian, absoluteMedian, largestInterval } = tracking;
+    const { pairs, signedMedian, absoluteMedian, largestInterval, firstTime, lastTime } = tracking;
     return html`<section class="pane tracking" aria-labelledby="tracking-heading">
       <div class="tracking-title">
         <h3 id="tracking-heading">${v1 ? tr("Écart à la consigne") : tr("Écart à la consigne filtrée")}</h3>
@@ -290,6 +292,11 @@ export class VisualDiagnostics extends LitElement {
         <div><dt>${tr("Médiane absolue")}</dt><dd>${display(absoluteMedian, " " + unit)}</dd></div>
         <div><dt>${tr("Plus long intervalle entre couples")}</dt><dd>${display(largestInterval === null ? null : largestInterval / 60, " min", 1)}</dd></div>
       </dl>
+      ${firstTime === null || lastTime === null ? nothing : html`<p class="foot tracking-observed">
+        ${firstTime === lastTime
+          ? tr("Couple observé le {0}", new Date(firstTime * 1000).toLocaleString(locale()))
+          : tr("Couples observés du {0} au {1}", new Date(firstTime * 1000).toLocaleString(locale()), new Date(lastTime * 1000).toLocaleString(locale()))}
+      </p>`}
       ${pairs >= 2 && signedMedian === null ? html`<p>${tr("Résumé indisponible : les couples traversent des unités ou des contextes enregistrés différents. Réduisez la période.")}</p>` : nothing}
       <p>${pairs < 2
         ? tr("Deux couples valides dans la fenêtre sont nécessaires pour résumer l’écart.")
@@ -301,6 +308,64 @@ export class VisualDiagnostics extends LitElement {
         <p>${tr("Ces valeurs décrivent les publications de la source et de la fenêtre affichées. L’évaluation d’une durée de confort ou d’une réponse à un changement de consigne demande des données et un protocole adaptés.")}</p>
       </details>
     </section>`;
+  }
+  private async focusSeriesInterval([from, to]: [number, number]) {
+    const margin = Math.max(30, (to - from) / 10);
+    this.followNow = false;
+    this.inspection = undefined;
+    this.replay = false;
+    this.livePublicationMissing = false;
+    this.range = [Math.max(this.range[0], from - margin), Math.min(this.range[1], to + margin)];
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLElement>("#history-source")?.focus();
+  }
+  private renderSeriesQuality(samples: Sample[], temperatureCurves: Curve[], power: Curve[], hasV1: boolean, bandCurves: Curve[]) {
+    const series: Array<{path: string; label: string; v1?: boolean; optional?: boolean}> = [
+      ...temperatureCurves.map(({path, label}) => ({
+        path, label,
+        v1: path === "setpoint.filtered_setpoint" ? false : path === "temperature.indoor" ? undefined : true,
+      })),
+      ...power,
+      {path: "error", label: tr("Écart à la consigne")},
+      ...(hasV1 ? [
+        {path: "power.p_percent", label: tr("Terme proportionnel P"), v1: true},
+        {path: "power.i_percent", label: tr("Terme intégral I"), v1: true},
+        {path: "model.dead_time_s", label: tr("Temps mort du modèle de réponse"), v1: true},
+        {path: "model.response_time_constant_s", label: tr("Constante de temps de l’émetteur"), v1: true},
+      ] : []),
+      {path: "control.kp", label: tr("Kp publié")},
+      {path: "control.ki", label: tr("Ki publié")},
+      {path: "temperature.integral_error", label: tr("Mémoire intégrale publiée")},
+      {path: "model.a", label: tr("A appris")},
+      {path: "model.b", label: tr("B appris")},
+      {path: "water.water_temperature", label: tr("Température de l’eau"), optional: true},
+      {path: "live.learning.emea_samples_a", label: tr("Mesures A"), optional: true},
+      {path: "live.learning.emea_samples_b", label: tr("Mesures B"), optional: true},
+      {path: "band.state", label: tr("Bande morte"), optional: true},
+      ...bandCurves,
+    ];
+    const rows = series.map(s => ({...s, ...seriesAvailability(samples, s.path, s.v1)}))
+      .filter(s => !s.optional || s.present > 0);
+    return html`<div class="forecast-wrap quality-series" tabindex="0" role="region" aria-label=${tr("Disponibilité par série")}>
+      <table>
+        <caption>${tr("Disponibilité par série")}</caption>
+        <thead><tr>
+          <th scope="col">${tr("Série")}</th>
+          <th scope="col">${tr("Valeurs absentes / publications")}</th>
+          <th scope="col">${tr("Plus long intervalle entre valeurs")}</th>
+        </tr></thead>
+        <tbody>${rows.map(({path, label, present, missing, longest}) => {
+          const duration = longest ? display((longest[1] - longest[0]) / 60, " min", 1) : null;
+          return html`<tr data-path=${path}>
+            <th scope="row">${label}</th>
+            <td>${present + missing ? html`${display(missing, "", 0)} / ${display(present + missing, "", 0)}` : "—"}</td>
+            <td>${longest && duration ? html`<button type="button" aria-label=${tr("Afficher l’intervalle de {0} ({1})", label, duration)}
+              @click=${() => void this.focusSeriesInterval(longest)}>${duration}</button>` : "—"}</td>
+          </tr>`;
+        })}</tbody>
+      </table>
+    </div>
+    <p>${tr("Les lignes propres à une génération comptent les publications de cette génération. Le plus long intervalle relie deux valeurs disponibles de même contexte, même si des publications intermédiaires sont incomplètes.")}</p>`;
   }
   private inspectionPanel(d: SmartPIDiagnostic, sample: Sample | undefined, fromRecorder: boolean) {
     const snapshot = sample ? archivedDiagnostic(d, sample) : d;
@@ -394,7 +459,7 @@ export class VisualDiagnostics extends LitElement {
             ${v1 ? html`
               ${published(tr("Phase de régulation"), "control.phase")}
               ${published(tr("Étape d’apprentissage"), "learning.stage")}
-              ${published(tr("Motif de pause"), "learning.block_reason")}
+              ${row(tr("Situation signalée"), diagnosticLabel(at(snapshot.live, "learning.block_reason")))}
               ${published(tr("État de calibration"), "calibration.state")}` : nothing}
             ${published(tr("État de l’intégrale"), "temperature.integral_mode")}
             ${published(tr("Saturation déclarée"), "control.saturation_state")}
@@ -472,29 +537,33 @@ export class VisualDiagnostics extends LitElement {
     const scores = roomForecastScores(d.live);
     const max = Math.max(0, ...scores.map(score => Math.max(score.model ?? 0, score.unchanged ?? 0)));
     const hasErrors = scores.some(score => score.model !== null || score.unchanged !== null);
+    const hasCounts = scores.some(score => score.checks !== null);
+    const published = timestamp(d.lastUpdated);
     const formatted = (n: number | null) => n === null ? "—" : display(n, " °C", 3);
     return html`<section class="pane forecast-quality">
       <h3>${tr("Qualité du modèle de pièce")}</h3>
       <p class="foot">${tr("Instantané SmartPI · erreurs quadratiques moyennes glissantes (RMSE).")}</p>
-      ${hasErrors ? html`<div class="forecast-wrap" tabindex="0" role="region" aria-label=${tr("Qualité du modèle de pièce")}>
+      <p class="foot">${published === null ? nothing : html`<time datetime=${new Date(published * 1000).toISOString()}>${new Date(published * 1000).toLocaleString(locale())}</time> · `}
+        ${tr("SmartPI publie le nombre de comparaisons conservées par horizon. Les dates de ces comparaisons ne sont pas publiées et le zoom historique ne change pas les scores.")}</p>
+      ${hasErrors || hasCounts ? html`<div class="forecast-wrap" tabindex="0" role="region" aria-label=${tr("Qualité du modèle de pièce")}>
         <table>
           <thead><tr>
             <th scope="col">${tr("Horizon")}</th><th scope="col">${tr("Modèle de pièce")}</th>
-            <th scope="col">${tr("Température inchangée")}</th><th scope="col">${tr("Vérifications")}</th>
-            <th scope="col">${tr("Échelle commune · 0 à {0}", formatted(max))}</th>
+            <th scope="col">${tr("Température inchangée")}</th><th scope="col">${tr("Comparaisons conservées")}</th>
+            ${hasErrors ? html`<th scope="col">${tr("Échelle commune · 0 à {0}", formatted(max))}</th>` : nothing}
           </tr></thead>
           <tbody>${scores.map(score => html`<tr>
             <th scope="row">${score.hours} h</th>
             <td>${formatted(score.model)}</td><td>${formatted(score.unchanged)}</td>
             <td>${score.checks === null ? "—" : display(score.checks, "", 0)}</td>
-            <td><svg viewBox="0 0 124 22" aria-hidden="true">
+            ${hasErrors ? html`<td><svg viewBox="0 0 124 22" aria-hidden="true">
               <path d="M5 11H119" stroke="var(--divider-color)"/>
               ${score.model === null ? nothing : svg`<circle cx=${5 + 114 * score.model / (max || 1)} cy="7" r="4" fill="#3288c5"/>`}
               ${score.unchanged === null ? nothing : svg`<rect x=${2 + 114 * score.unchanged / (max || 1)} y="13" width="6" height="6" fill="#c07339"/>`}
-            </svg></td>
+            </svg></td>` : nothing}
           </tr>`)}</tbody>
         </table>
-        <p class="foot">${tr("Point bleu : modèle de pièce. Carré orange : température inchangée.")}</p>
+        ${hasErrors ? html`<p class="foot">${tr("Point bleu : modèle de pièce. Carré orange : température inchangée.")}</p>` : nothing}
       </div>` : html`<p>${tr("SmartPI n’a pas encore publié de valeurs d’erreur pour le modèle de pièce.")}</p>`}
       <p class="foot">${tr("Le modèle est évalué avec la commande appliquée et la température extérieure mesurée. La référence conserve la température de départ. Le modèle de pièce est expérimental et sert à l’observation.")}</p>
     </section>`;
@@ -570,6 +639,7 @@ export class VisualDiagnostics extends LitElement {
           .samples=${!unitSensitive || compatibleSampleUnits(samples) ? samples : []}
           .curves=${curves.map(c=>({...c,unit:c.unit.replace("°C",chartUnit)}))}
           .range=${this.range}
+          .recorder=${fromRecorder}
           .percent=${percent}
           .syncKey=${d.entityId}
           .inspectable=${supervision}
@@ -603,7 +673,7 @@ export class VisualDiagnostics extends LitElement {
       [tr("Mode proportionnel publié"), "feedforward.deadband_p_mode", ""],
       [tr("Source des seuils de bande proche"), "analysis.control.near_band_source", ""],
     ].filter(([, path]) => hasDiagnosticValue(at(bandLive, path))) : [];
-    const bandCurves: Curve[] = this.deadbandOpen ? ([
+    const bandCurves: Curve[] = this.deadbandOpen || this.qualityOpen ? ([
       {label: tr("Écart brut à la consigne"), path: "band.deviation", color: "#bc7254", unit: "°C"},
       {label: tr("Écart filtré de la bande proche"), path: "band.filtered", color: "#2689ca", unit: "°C"},
       {label: tr("Entrée bande proche · sous la consigne"), path: "band.below", color: "#39a38a", unit: "°C", step: true, dash: [6, 4]},
@@ -684,7 +754,7 @@ export class VisualDiagnostics extends LitElement {
           </button>
         </div>
       </div>
-      <div class="source">
+      <div class="source" id="history-source" tabindex="-1">
         <strong
           >${fromRecorder
             ? tr("Recorder · historique persistant")
@@ -707,6 +777,7 @@ export class VisualDiagnostics extends LitElement {
           ${tr("Session uniquement")}</label
         >
       </div>
+      ${fromRecorder ? html`<p class="foot">${tr("Pointillés entre publications espacées de plus de 10 min et de 30 min au plus. Sur une courbe en escalier, seuls deux points de même valeur sont reliés.")}</p>` : nothing}
       ${!fromRecorder
         ? html`<label class="follow"
             ><input
@@ -733,11 +804,13 @@ export class VisualDiagnostics extends LitElement {
             ${tr("Aucune publication dans cette fenêtre. Sélectionner une plage plus large ou attendre une mise à jour normale de Home Assistant.")}
           </p>`
         : nothing}
-      <details class="pane quality-panel"><summary>${tr("Qualité des données de la fenêtre")}</summary>
+      <details class="pane quality-panel" @toggle=${(e: Event) => {this.qualityOpen = (e.currentTarget as HTMLDetailsElement).open;}}>
+        <summary>${tr("Qualité des données de la fenêtre")}</summary>
         <p>${fromRecorder?"Recorder":"Session"} · ${samples.length} ${tr("publications")} · ${samples.filter(s=>valueAt(s,"temperature.indoor")!==null&&valueAt(s,setpointPath(s))!==null&&valueAt(s,"power.applied_percent")!==null).length} ${hasV1 ? tr("avec mesure, consigne et commande.") : tr("avec mesure, consigne filtrée et commande.")}
         ${samples.filter((s,i)=>i>0&&s.time-samples[i-1].time>600).length} ${tr("interruption(s) entre publications > 10 min.")}</p>
         <p>${tr("Unité historique :")} ${chartUnit}${tr(". Une unité absente des archives n’est pas remplacée par celle du thermostat actuel.")}</p>
         <p>${tr("Les publications sont irrégulières. Ces nombres ne constituent pas un pourcentage de couverture temporelle. Aucun trou n’est rempli et aucune confiance actuelle n’est appliquée au passé.")}</p>
+        ${this.qualityOpen && samples.length ? this.renderSeriesQuality(samples, temperatureCurves, power, hasV1, bandCurves) : nothing}
       </details>
       ${supervision && this.livePublicationMissing
         ? html`<p class="notice" role="status">${tr("La publication du direct est introuvable dans la source et la fenêtre affichées. L’inspecteur affiche l’instantané actuel.")}</p>`
@@ -813,9 +886,10 @@ export class VisualDiagnostics extends LitElement {
                 <p class="foot">${fromRecorder ? "Recorder" : "Session"} · ${new Date(this.range[0] * 1000).toLocaleString(locale())} → ${new Date(this.range[1] * 1000).toLocaleString(locale())}</p>
                 <smartpi-time-chart .heading=${tr("Demande et sortie · écart de commande")}
                   .samples=${samples} .range=${this.range} .percent=${true} .commandComparison=${true} .syncKey=${d.entityId}
+                  .recorder=${fromRecorder}
                   .curves=${[power[1], power[0]]}
                   @time-range=${(e: CustomEvent<[number, number]>) => {if (e.detail[1] > e.detail[0]) {this.followNow = false; this.range = e.detail;}}}></smartpi-time-chart>
-                <p class="foot">${tr("La zone relie la demande publiée et la sortie appliquée de la même publication. Ce n’est ni une énergie perdue ni un diagnostic de cause. Les motifs historiques ne sont disponibles que si cette source les a conservés. Les données manquantes et interruptions supérieures à 10 min coupent le tracé. Les courbes en escalier ne sont pas des mesures intermédiaires.")}</p>
+                <p class="foot">${tr("La zone montre l’écart entre demande publiée et sortie appliquée. Elle s’interrompt dès qu’une valeur manque ou que deux publications sont espacées de plus de 10 min.")}</p>
               </section>`
           : learning ? html`
               <section class="pane">
@@ -1005,6 +1079,9 @@ export class VisualDiagnostics extends LitElement {
     .forecast-wrap table { border-collapse: collapse; width: 100%; min-width: 470px; font-size: .88em; }
     .forecast-wrap th, .forecast-wrap td { padding: 6px 8px; text-align: start; border-bottom: 1px solid var(--divider-color); }
     .forecast-wrap svg { display: block; width: 124px; height: 22px; }
+    .quality-series table { min-width: 380px; }
+    .quality-series caption { text-align: start; font-weight: var(--ha-font-weight-medium, 500); padding-block: var(--ha-space-2, 8px); }
+    .quality-series button { min-height: 32px; white-space: nowrap; }
     .state-timeline { display: grid; gap: 8px; margin-block: 10px 14px; }
     .state-timeline h3, .state-timeline p { margin: 0; }
     .state-lane { display: grid; gap: 5px; min-width: 0; }
