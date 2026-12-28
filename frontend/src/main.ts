@@ -12,7 +12,7 @@ import {SessionHistory, timestamp, learningObservationRange} from "./utils/times
 import {ThermalJourney} from "./utils/thermal-journey";
 import {diagnosticLabel, learningSummary} from "./utils/smartpi-explanations";
 import type {HistoryConnection} from "./services/history";
-import {tr, N_, dateTimeFormat, setLanguage} from "./i18n";
+import {tr, N_, dateTimeFormat, numberFormat, setLanguage} from "./i18n";
 
 type Field = {label: string, path: string, unit?: string, digits?: number, reliable?: string, labelValue?: (value: unknown) => string | null};
 type Section = {title: string, note: string, fields: Field[], applies?: (live: Record<string, unknown>) => boolean};
@@ -234,6 +234,22 @@ export class SmartPIDashboardPanel extends LitElement {
       <p class="muted small">${tr("SmartPI ne publie pas les dates des mesures conservées. Les plages affichées décrivent les changements de compteur vus pendant cette session.")}</p>`;
   }
 
+  private snapshot(d: SmartPIDiagnostic, stage: string | null) {
+    const indoor = num(at(d.live, "temperature.indoor"));
+    const target = num(at(d.live, setpointPath(d)));
+    const applied = num(at(d.live, "power.applied_percent"));
+    const delta = indoor === null || target === null ? null : num(target - indoor);
+    const unit = " " + (d.temperatureUnit ?? tr("unité source"));
+    const values = [
+      [tr("Intérieure mesurée"), display(indoor,unit)],
+      [isSmartPIV1(d) ? tr("Consigne SmartPI") : tr("Consigne filtrée"), display(target,unit)],
+      [tr("Écart"), delta === null ? tr("Indisponible") : numberFormat({maximumFractionDigits:2,signDisplay:"exceptZero"}).format(delta)+unit],
+      [tr("Commande appliquée"), display(applied !== null && applied >= 0 && applied <= 100 ? applied : null," %",1)],
+      [tr("Apprentissage"), display(stage)],
+    ];
+    return html`<dl class="snapshot">${values.map(([label,value])=>html`<div><dt>${label}</dt><dd>${value}</dd></div>`)}</dl>`;
+  }
+
   private showDiagnostic(d: SmartPIDiagnostic) {
     const v = d.live;
     const notes = explanations(d);
@@ -305,7 +321,7 @@ export class SmartPIDashboardPanel extends LitElement {
       degraded: tr("Modèle à consolider"), "measurement pulses": tr("Impulsions de mesure"),
     });
     return html`
-      <section class="hero">
+      <ha-card class="hero">
         <div class="flex spread">
           <div><div class="eyebrow">${tr("THERMOSTAT SÉLECTIONNÉ")}</div><h2>${d.name}</h2>
             <div class="muted small">${d.climateId ?? d.entityId}</div></div>
@@ -314,6 +330,7 @@ export class SmartPIDashboardPanel extends LitElement {
             : nothing}
         </div>
         <p class="muted small">${tr("Dernière publication")} ${publication === null ? tr("indisponible") : html`<time datetime=${d.lastUpdated ?? ""}>${publicationFormat().format(publication * 1000)}</time>`}</p>
+        ${this.snapshot(d,stageLabel)}
         <smartpi-thermal-journey .hass=${this.hass} .diagnostic=${d}></smartpi-thermal-journey>
         ${v1 ? nothing : html`<smartpi-explanations mode="maintenance" .diagnostic=${d} .now=${Date.now()/1000}></smartpi-explanations>`}
         <div class="metrics">
@@ -336,7 +353,7 @@ export class SmartPIDashboardPanel extends LitElement {
           ${monitoring && !v1 ? html`<p class="muted small">${tr("Collecte initiale achevée · le modèle reste sous surveillance.")}</p>
             <details class="learning-details"><summary>${tr("Mesures, fiabilité et motifs")} <span class="chevron" aria-hidden="true">⌄</span></summary>${learningDetails}</details>` : learningDetails}`}
         </section>` : nothing}
-      </section>
+      </ha-card>
       <smartpi-visual-diagnostics tabindex="-1" .hass=${this.hass} .diagnostic=${d} .session=${this.sessionHistory.get(d.entityId)}></smartpi-visual-diagnostics>
       <details class="surface technical"><summary>${tr("Diagnostics techniques complets")}</summary>
       <section><h3>${tr("Comprendre la situation")}</h3><ul>${notes.map(s=>html`<li>${s}</li>`)}</ul></section>
@@ -376,7 +393,7 @@ export class SmartPIDashboardPanel extends LitElement {
       <span class="tile-target" title=${tr("Thermostat · ") + (journey.climate?.last_updated ?? tr("Date absente"))}>${tr("Consigne")} <b>${display(journey.target, journey.unit ? " " + journey.unit : "")}</b></span>
       ${showRegulatorSetpoint ? html`<span class="tile-bottom" title=${tr("SmartPI · ") + (d.lastUpdated ?? tr("Date absente"))}>${isSmartPIV1(d) ? tr("Consigne SmartPI") : tr("Filtrée")} ${display(regulatorSetpoint, journey.unit ? " " + journey.unit : "")}</span>` : nothing}
       <span class="tile-command">${tr("Commande")} <b>${effort ? display(effort.percent, " %", 1) : "—"}</b></span>
-      <smartpi-publication-quality .now=${Date.now()/1000} .value=${journey.measured} .date=${d.lastUpdated ?? ""} .available=${d.available}></smartpi-publication-quality>
+      <smartpi-publication-quality .compact=${true} .now=${Date.now()/1000} .value=${journey.measured} .date=${d.lastUpdated ?? ""} .available=${d.available}></smartpi-publication-quality>
       ${!effort ? html`<span class="tile-status">${!d.available ? tr("Diagnostic indisponible") : stale ? tr("Publication ancienne") : tr("Commande indisponible")}</span>` : nothing}
     </button></ha-card>`;
   }
@@ -417,7 +434,11 @@ export class SmartPIDashboardPanel extends LitElement {
     const selected=this.selectedDiagnostic(list);
     return html`<header class="header">
         <ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>
-        <h1>SmartPI Dashboard</h1>
+        <h1>SmartPI<span> Dashboard</span></h1>
+        ${list.length > 1 ? html`<select class="room-switch" aria-label=${tr("Choisir une pièce")}
+          @change=${(event:Event)=>{this.selectedId=(event.currentTarget as HTMLSelectElement).value;}}>
+          ${list.map(room=>html`<option value=${room.entityId} .selected=${room.entityId===selected?.entityId}>${room.name}</option>`)}
+        </select>` : nothing}
       </header>
       <main>
         <div class="flex spread intro"><h2>${tr("Mes thermostats")}</h2>
@@ -435,9 +456,19 @@ export class SmartPIDashboardPanel extends LitElement {
 
   static styles=css`
     :host{display:block;min-height:100vh;background:var(--primary-background-color);color:var(--primary-text-color);
-      font-family:var(--primary-font-family,Roboto,Arial,sans-serif)}
+      font-family:var(--ha-font-family-body,var(--primary-font-family,Roboto,Arial,sans-serif))}
     *{box-sizing:border-box}
-    .header{display:flex;align-items:center;gap:var(--ha-space-2,8px);min-height:var(--header-height,56px);
+    .room-switch{margin-inline-start:auto;max-width:48%;min-width:0;min-height:44px;
+      padding-inline:var(--ha-space-2,8px);font:inherit;font-size:var(--ha-font-size-m,14px);
+      border:1px solid var(--divider-color);border-radius:var(--ha-border-radius-md,8px);
+      background:var(--ha-card-background,var(--card-background-color));color:var(--primary-text-color)}
+    .room-switch:focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}
+    .snapshot{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:var(--ha-space-4,16px) 0;
+      gap:var(--ha-space-3,12px);border-block-start:1px solid var(--divider-color);padding-block-start:var(--ha-space-4,16px)}
+    .snapshot dt{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
+    .snapshot dd{margin:4px 0 0;font-size:var(--ha-font-size-l,18px);font-weight:var(--ha-font-weight-medium,500);
+      font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:var(--ha-space-2,8px);min-height:var(--header-height,56px);
       padding-inline:var(--ha-space-3,12px);padding-block-start:var(--safe-area-inset-top,0px);
       background:var(--app-header-background-color,var(--card-background-color));
       color:var(--app-header-text-color,var(--primary-text-color));border-bottom:var(--app-header-border-bottom,1px solid var(--divider-color))}
@@ -450,7 +481,7 @@ export class SmartPIDashboardPanel extends LitElement {
     .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:var(--ha-space-3,12px);margin-bottom:var(--ha-space-4,16px)}
     .thermostat-card{display:flex;min-width:0}
     /* A cold custom panel can load before Home Assistant registers ha-card. */
-    .thermostat-card:not(:defined){background:var(--ha-card-background,var(--card-background-color));
+    .thermostat-card:not(:defined),.hero:not(:defined){background:var(--ha-card-background,var(--card-background-color));
       border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));
       border-radius:var(--ha-card-border-radius,var(--ha-border-radius-lg,12px));box-shadow:var(--ha-card-box-shadow,none)}
     .tile{position:relative;isolation:isolate;overflow:hidden;overflow-wrap:anywhere;min-width:0;width:100%;
@@ -476,8 +507,8 @@ export class SmartPIDashboardPanel extends LitElement {
     .learning-step-progress{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:var(--ha-space-2,8px)}
     .big{font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-bold,700);font-variant-numeric:tabular-nums}
     .tile-bottom{font-size:var(--ha-font-size-s,12px);color:var(--secondary-text-color)}
-    .hero,.surface{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px}
-    .hero{padding:20px;border-inline-start:3px solid var(--primary-color)}.hero h2{margin:4px 0;font-size:25px;overflow-wrap:anywhere}
+    .surface{background:var(--ha-card-background,var(--card-background-color));border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));border-radius:var(--ha-card-border-radius,var(--ha-border-radius-lg,12px))}
+    .hero{display:block;padding:var(--ha-space-5,20px)}.hero h2{margin:4px 0;font-size:25px;overflow-wrap:anywhere}
     .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-top:14px}
     .metric{background:var(--secondary-background-color,var(--primary-background-color));border-radius:10px;
       padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -499,10 +530,42 @@ export class SmartPIDashboardPanel extends LitElement {
     .detail span{color:var(--secondary-text-color)}.detail strong{text-align:right;overflow-wrap:anywhere}
     .raw pre{overflow:auto;max-height:340px;background:var(--primary-background-color);padding:12px;border-radius:8px;font-size:11px}
     .soon{margin-top:10px}.empty{margin-bottom:18px}footer{padding:21px 0;color:var(--secondary-text-color);font-size:12px}
+    smartpi-visual-diagnostics, :focus {scroll-margin-block-start:calc(var(--header-height,56px) + var(--safe-area-inset-top,0px) + 8px)}
+    @media(max-width:760px){.snapshot{display:none}}
     @media(max-width:850px){.metrics{grid-template-columns:repeat(2,1fr)}.columns,.detail-grid{grid-template-columns:1fr}}
-    @media(max-width:520px){main{padding:14px 11px}.hero,.surface{padding:15px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    @media(max-width:520px){main{padding:14px 11px}.hero,.surface{padding:15px}.tiles{grid-template-columns:1fr;gap:var(--ha-space-1,4px)}
+      .header h1 span{display:none}
+      .room-switch{max-width:58%}
+      .intro{margin-bottom:var(--ha-space-2,8px)}
+      .intro h2{font-size:var(--ha-font-size-l,18px)}
+      .tile{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 10px}
+      .tile-name{font-size:var(--ha-font-size-m,14px)}
+      .tile-mode{grid-column:1;grid-row:2}
+      .tile .big{grid-column:2;grid-row:1;font-size:var(--ha-font-size-l,18px);text-align:end}
+      .tile-target{grid-column:2;grid-row:2;justify-content:end}
+      .tile-command{grid-area:1/3/3/4;display:grid;justify-items:end;align-content:center;
+        border:0;border-inline-start:1px solid var(--divider-color);padding:0 0 0 8px}
+      .tile-command b{font-size:var(--ha-font-size-m,14px)}
+      .tile-bottom,.tile-status,.tile smartpi-publication-quality{grid-column:1/-1}
+      .tile-bottom{display:none}
+      .tile[aria-pressed=true] .tile-bottom{display:block}
+      .tile smartpi-publication-quality{--smartpi-compact: none}
+      .tile-check{font-weight:var(--ha-font-weight-bold,700)}
+      .tile-mode{justify-content:start}
+      .tile-name{grid-column:1;hyphens:auto}
+      .tile-mode,.tile-name{min-width:0}
+      .tile-target{font-size:var(--ha-font-size-s,12px)}
+      .hero .spread{gap:4px}
       .tile{padding:var(--ha-space-2,8px)}.big{font-size:var(--ha-font-size-xl,20px)}
       .metric strong{font-size:18px}.hero h2{font-size:23px}.hero .spread{align-items:flex-start;flex-direction:column}
       .subhead{display:block}}
+    @media(max-width:360px){
+      .tile{column-gap:6px}
+      .tile-name{grid-column:1/-1}
+      .tile .big{grid-row:2;grid-column:1;text-align:start}
+      .tile-mode{grid-row:3}
+      .tile-target{grid-row:2/4;display:grid;justify-items:end}
+      .tile-command{grid-row:2/4}
+    }
   `;
 }

@@ -109,6 +109,11 @@ export class RoomComparison extends LitElement {
 
   static styles = css`
     :host { display: block; min-width: 0; margin: 18px 0; color: var(--primary-text-color); }
+    @media(max-width:520px){
+      :host{margin:var(--ha-space-2,8px) 0}
+      details.all-rooms{padding:0}
+      details.all-rooms > summary{box-sizing:border-box;font-size:var(--ha-font-size-m,14px)}
+    }
     .all-rooms { border-top: 1px solid var(--divider-color); padding: 10px 0; }
     summary, button { cursor: pointer; }
     .all-rooms > summary { min-height: 44px; padding: 12px 0; font-weight: 600; }

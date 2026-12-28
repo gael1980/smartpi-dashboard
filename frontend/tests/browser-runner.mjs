@@ -74,6 +74,12 @@ const checks = {};
 try {
   await mkdir(output, { recursive: true });
   await send("Page.enable");
+  if (process.env.SMARTPI_TEST_HA_FRONTEND) {
+    const {hostFixture} = await import("./host-fixture.mjs");
+    await send("Page.addScriptToEvaluateOnNewDocument", {
+      source: await hostFixture(process.env.SMARTPI_TEST_HA_FRONTEND),
+    });
+  }
   await send("Network.enable");
   await send("Network.setCacheDisabled", {cacheDisabled:true});
   await send("Page.bringToFront");
@@ -96,6 +102,13 @@ try {
   checks.initial = await run(
     `return {reads:fixture.counts.reads,writes:fixture.counts.writes,charts:root.querySelectorAll('smartpi-time-chart').length,rows:v.recorder.length,canvas:[...root.querySelectorAll('smartpi-time-chart')].every(c=>!!c.shadowRoot.querySelector('canvas'))};`,
   );
+  if (process.env.SMARTPI_TEST_HA_FRONTEND) {
+    checks.nativeCards = await run(`
+      return [root.querySelector(".workspace"),p.shadowRoot.querySelector(".hero"),p.shadowRoot.querySelector(".thermostat-card")]
+        .every(card=>card.matches("ha-card:defined") && card.shadowRoot.querySelector("slot"));
+    `);
+    assert.ok(checks.nativeCards);
+  }
   assert.equal(checks.initial.reads, 4);
   assert.equal(checks.initial.writes, 0);
   checks.chartThemeSwitch = await run(`
@@ -1187,6 +1200,10 @@ try {
     const series = c.shadowRoot.querySelectorAll('.series-controls button');
     series[0].click(); await c.updateComplete;
     return {
+      mixedErrors: [...root.querySelectorAll("smartpi-time-chart")].some(chart=>
+        chart.curves.map(c=>c.path).join(",")==="error.filtered,error.published"),
+      mixedProjection: !!root.querySelector('smartpi-diagnostic-projection[kind="scatter"]').projection.mixedReferences,
+      mixedDistribution: !root.querySelector("smartpi-error-distribution").shadowRoot.querySelector(".bars"),
       mixed: c.curves.some(curve => curve.label === 'Filtered setpoint') && c.curves.some(curve => curve.label === 'Setpoint'),
       anticipated: c.curves.some(curve => curve.label === 'Anticipated temperature'),
       legend: legend.includes('19.25'),
@@ -1600,6 +1617,87 @@ try {
       && quality.textContent.includes('Comparaisons conservées') && quality.textContent.includes('zoom historique ne change pas les scores');
   `);
   assert.ok(Object.values(checks.seriesQuality).every(Boolean), JSON.stringify(checks.seriesQuality));
+
+  // 0.7.0. Exercise the shipped elements with synthetic samples only.
+  checks.observations = await run(`
+    p.hass = fixture.language("fr-FR");
+    await p.updateComplete;
+    const start = Date.parse("2026-12-10T00:00:00Z") / 1000;
+    v.tab = "evolution";
+    v.preferSession = true;
+    v.followNow = false;
+    v.range = [start, start+86400];
+    v.inspection = undefined;
+    const rows = Array.from({length:288}, (_,i)=>{
+      const outdoor = Math.round((6 - 4.5*Math.cos(i/46))*10)/10;
+      const indoor = 20 + Math.round(1.7*Math.sin(i/9)+.9*Math.sin(i/4)-(i>70&&i<100?3:0))/10;
+      return {time:start+300*i, unit:"°C",state:"stable",context:"atelier/heat",live:{},
+        history:{temperature:{indoor:i%41===0?null:indoor,setpoint:20,outdoor:i%23===0?null:outdoor},
+        power:{applied_percent:i===1?0:Math.round(70-4*outdoor+7*Math.sin(i/5))}}};
+    }).filter((_,i)=>i<36||i>=72);
+    v.session = rows;
+    await v.updateComplete;
+    const histogram = root.querySelector("smartpi-error-distribution");
+    const outdoor = root.querySelector(".outdoor smartpi-diagnostic-projection");
+    const chart = root.querySelector("smartpi-time-chart");
+    await Promise.all([histogram.updateComplete, outdoor.updateComplete, chart.updateComplete]);
+    const initialData = chart.data;
+    const h = histogram.shadowRoot;
+    const buttons = h.querySelectorAll(".slots button");
+    const totals = h.querySelectorAll("tbody tr").length===7
+      && [...h.querySelectorAll("tbody td")].reduce((n,c)=>n+Number(c.textContent),0)===rows.filter(s=>s.history.temperature.indoor!==null).length;
+    buttons[1].click(); await histogram.updateComplete;
+    const empty = !h.querySelector(".bars") && h.querySelector("[role=status]").textContent.includes("Aucune publication");
+    buttons[0].click(); await histogram.updateComplete;
+    const partial = h.querySelector("[role=status]").textContent.includes("35 couples valides sur 36");
+    h.querySelector("header button").click(); await histogram.updateComplete;
+    const full = histogram.selected===-1 && buttons.length===8;
+    const projection = outdoor.projection.valid===rows.filter(s=>s.history.temperature.outdoor!==null).length
+      && outdoor.projection.points[0].y===0 && outdoor.shadowRoot.querySelector(".x-label").textContent.includes("°C");
+    outdoor.shadowRoot.querySelector("button").click();
+    await v.updateComplete; await chart.updateComplete;
+    const inspect = v.inspection.time===outdoor.projection.points.at(-2).time && chart.data===initialData;
+    v.inspection=undefined; await v.updateComplete;
+    return {totals,empty,partial,full,projection,inspect};
+  `);
+  assert.ok(Object.values(checks.observations).every(Boolean), JSON.stringify(checks.observations));
+  for (const [width, height] of [[1440,1000],[390,844],[320,844]]) {
+    await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:width<500});
+    for (const theme of ["light","dark"]) {
+      await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
+      await settle();
+      await run(`
+        const card = root.querySelector(".workspace");
+        card.getBoundingClientRect();
+        await Promise.allSettled(card.getAnimations().map(animation=>animation.finished));
+      `);
+      for (const name of ["distribution","outdoor"]) {
+        const bounds=await run(`
+          const area=root.querySelector(".${name}");
+          area.scrollIntoView({block:"center"});
+          const b=area.getBoundingClientRect();
+          const inner=area.firstElementChild.shadowRoot;
+          const fits=[...inner.querySelectorAll("button,.labels,section")].every(e=>e.scrollWidth<=e.clientWidth+1);
+          return {clip:{x:b.left+scrollX,y:b.top+scrollY,width:b.width,height:b.height,scale:1},
+            fits:fits&&document.documentElement.scrollWidth<=innerWidth&&b.left>=0&&b.right<=innerWidth};
+        `);
+        assert.ok(bounds.fits, name+" overflow at "+width);
+        const shot=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,clip:bounds.clip});
+        await writeFile(output+"/"+name+"-"+theme+"-"+width+".png",Buffer.from(shot.data,"base64"));
+      }
+    }
+  }
+  checks.roomSelector = await run(`
+    const select=p.shadowRoot.querySelector(".room-switch");
+    const id=select.value;
+    select.value=[...select.options].find(o=>o.value!==id).value;
+    select.dispatchEvent(new Event("change"));
+    await p.updateComplete; await v.updateComplete;
+    return v.diagnostic.entityId===select.value && select.value!==id &&
+      p.shadowRoot.querySelector(".tile[aria-pressed=true] .tile-name").textContent===v.diagnostic.name &&
+      fixture.counts.writes===0;
+  `);
+  assert.ok(checks.roomSelector);
 
   assert.equal(errors.length, 0, JSON.stringify(errors.slice(0, 2).map(error => error.exception?.description ?? error.text)));
   await writeFile(

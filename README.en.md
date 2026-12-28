@@ -25,6 +25,10 @@ With SmartPI 1.1, the overview displays the published learning step, progress, c
 | **Model health** | A/B coefficients, response delays and published confidence. The experimental room model is compared with an unchanged-temperature baseline at 1 h, 2 h, 6 h and 12 h, with the published number of checks. |
 | **Learning** | Retained A and B measurements and their published capacity, usually 31 per coefficient. Dates under the bars refer to counter changes observed during the current session. The quiet-period count and latest period appear when SmartPI publishes them. |
 
+The header lets you switch rooms without scrolling to the top. On wide screens the summary uses a single SmartPI report. The active thermostat target remains visible in the thermal journey.
+
+In **Supervision**, choose one of eight intervals to filter the deviation distribution. Availability compares valid pairs with received reports. The outdoor temperature and applied command scatterplot opens each displayed report for inspection. Both values come from the same report. A history window spanning a migration distinguishes the two setpoint references.
+
 ## Data sources
 
 The panel uses SmartPI diagnostics published in Home Assistant. `attributes.live` contains the current report, and `attributes.history` provides the fields read through the official Recorder command. Session observations and Recorder history stay separate. Dotted links mark Recorder publications more than 10 and up to 30 minutes apart. **Data quality** counts missing values per series and lets you zoom to the longest interval.

@@ -145,7 +145,9 @@ function bandValue(sample: Sample, path: string): number | null {
 
 export function valueAt(s: Sample, path: string): number | null {
   if (path.startsWith("band.")) return bandValue(s, path);
-  if (path === "error") {
+  if (path === "error" || path === "error.filtered" || path === "error.published") {
+    if (["inactive","unknown","unavailable"].includes(s.state)) return null;
+    if (path !== "error" && (path === "error.published") !== isSmartPIV1(s)) return null;
     const temp = num(at(s.history, "temperature.indoor")),
       target = num(at(s.history, setpointPath(s)));
     return temp === null || target === null ? null : num(target - temp);
@@ -220,6 +222,40 @@ export function observedTracking(samples: readonly Sample[]) {
     lastTime: previous,
   };
 }
+/** Eight equal elapsed intervals. Only the last one includes its right boundary. */
+export function observedDistribution(samples: readonly Sample[], [start,end]: [number,number]) {
+  const width = (end - start) / 8;
+  const empty = () => ({total:0, valid:0, counts:Array<number>(7).fill(0)});
+  const slots = Array.from({length:8}, (_,i) => ({
+    ...empty(), start:start+i*width, end:i===7 ? end : start+(i+1)*width,
+  }));
+  const summary = {...empty(), slots, compatible:true, filtered:false};
+  if (!(width > 0) || !Number.isFinite(width)) return summary;
+  let reference: Sample | undefined;
+  for (const sample of samples) {
+    if (!Number.isFinite(sample.time) || sample.time < start || sample.time > end) continue;
+    const slot = slots[Math.min(7, Math.floor((sample.time-start)/width))];
+    summary.total++;
+    slot.total++;
+    const error = valueAt(sample,"error");
+    if (error === null) continue;
+    if (!reference) {
+      reference = sample;
+      summary.filtered = !isSmartPIV1(sample);
+    } else if (!sameSampleContext(reference, sample)) {
+      summary.compatible = false;
+    }
+    // Allow cancellation noise at decimal boundaries without moving a small error into zero.
+    const magnitude = Math.abs(error);
+    const bin = 3 + Math.sign(error) * (magnitude <= .1 + 1e-12 ? 1 : magnitude <= .2 + 1e-12 ? 2 : 3);
+    slot.valid++;
+    slot.counts[bin]++;
+    summary.valid++;
+    summary.counts[bin]++;
+  }
+  return summary;
+}
+
 export interface StateSegment {
   label: string;
   start: number;

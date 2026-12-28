@@ -1,0 +1,1 @@
+export const HA_FRONTEND_REVISION = 'eb666715ed2f8990ec37d4ec89f70ab6010091a9';

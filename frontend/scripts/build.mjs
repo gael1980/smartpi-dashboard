@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hardenUplot} from './uplot-hardening.mjs';
 
-const HA_FRONTEND_REVISION = 'eb666715ed2f8990ec37d4ec89f70ab6010091a9';
+import {HA_FRONTEND_REVISION} from "./frontend-revision.mjs";
 const checkout = process.argv[2] ?? process.env.SMARTPI_HA_FRONTEND;
 if (!checkout) throw new Error('Usage: npm run build -- /path/to/ha-frontend');
 

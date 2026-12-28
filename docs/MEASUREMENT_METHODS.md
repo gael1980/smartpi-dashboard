@@ -1,4 +1,4 @@
-# Lecture des observations — 0.4
+# Lecture des observations — 0.7
 
 Ces vues décrivent des publications. Elles ne règlent pas le PI et ne constituent
 ni une mesure d’énergie ni une validation scientifique de chaque pièce.
@@ -35,8 +35,8 @@ n’est pas appliquée rétrospectivement. Aucune conversion historique n’est 
 
 Fenêtre commune : dernière heure de **session**. Pour chaque groupe d’unité
 explicitement enregistrée (°C ou °F), les tracés partagent l’axe temporel, l’échelle
-symétrique des écarts filtrés et l’échelle de commande 0–100 %. L’écart est
-`consigne filtrée − température intérieure` d’une même publication. Les séries
+symétrique des écarts et l’échelle de commande 0–100 %. L’écart est
+`consigne SmartPI − température intérieure` d’une même publication, avec la référence filtrée avant 1.0. Les séries
 n’ont pas de classement : usage, température extérieure et dynamique des pièces
 diffèrent. Aucune commande n’est assimilée à de la chaleur réellement délivrée.
 
@@ -46,6 +46,24 @@ un état indisponible, une paire manquante/invalide, un changement de contexte o
 une interruption > 10 minutes coupe les segments. Jusqu’à 600 derniers points
 par segment sont dessinés ; les tables montrent au plus 60 dernières publications.
 Les segments relient des publications, sans affirmer une mesure intermédiaire.
+
+## Distribution et tranches de disponibilité
+
+La fenêtre active est découpée en huit durées égales (3 h pour une fenêtre de 24 h).
+Chaque tranche inclut son début et exclut sa fin, sauf la dernière qui inclut la borne finale.
+Une tranche sans publication affiche un tiret. Le premier point de session peut dater une
+observation. Les heures suivent le navigateur. Les effectifs comparent les couples
+valides aux publications reçues, quelle que soit leur cadence.
+
+Les sept barres comptent séparément les écarts nuls et, de chaque côté, les amplitudes
+dans ]0, 0,1], ]0,1, 0,2] et au-delà, en unité source. Les bornes décimales tolèrent
+une erreur numérique de 10⁻¹². Ces seuils d’affichage ne décrivent aucune bande morte.
+La hauteur maximale suit le plus grand effectif de la sélection. La table précise les
+intervalles. Une sélection ne change ni les médianes de la fenêtre ni le nuage extérieur.
+
+Le nuage extérieur rapproche des valeurs publiées simultanément. Il ne corrige ni
+les variations de consigne, ni le mode, ni les apports externes. Il ne permet pas
+de déduire une courbe de chauffe ou une consommation.
 
 ## Fondements et limites
 

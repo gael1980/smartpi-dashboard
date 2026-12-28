@@ -1,6 +1,6 @@
 import {archivedUnit, compatibleSampleUnits, sameSampleContext, normalize, valueAt, type Sample} from "./timeseries";
 
-export type ProjectionKind = "scatter" | "model";
+export type ProjectionKind = "scatter" | "outdoor" | "model";
 export interface ProjectionPoint {
   time: number;
   lastTime: number;
@@ -27,6 +27,8 @@ export class DiagnosticProjection {
   readonly points: ProjectionPoint[];
   readonly reduced: boolean;
   readonly distinct: number;
+  readonly publishedReference: boolean;
+  readonly mixedReferences: boolean;
   readonly unit: ReturnType<typeof archivedUnit>;
   readonly compatibleUnits: boolean;
 
@@ -35,7 +37,9 @@ export class DiagnosticProjection {
     this.total = ordered.length;
     this.unit = archivedUnit(ordered);
     this.compatibleUnits = compatibleSampleUnits(ordered);
-    if (!this.compatibleUnits) {
+    this.publishedReference = kind === "scatter" && ordered.some(s => valueAt(s,"error.published") !== null);
+    this.mixedReferences = this.publishedReference && ordered.some(s => valueAt(s,"error.filtered") !== null);
+    if (!this.compatibleUnits || this.mixedReferences) {
       this.valid = 0; this.points = []; this.reduced = false; this.distinct = 0;
       return;
     }
@@ -47,11 +51,11 @@ export class DiagnosticProjection {
       previousSample = sample;
       if (previousTime !== null && sample.time - previousTime > DiagnosticProjection.GAP_SECONDS) ++segment;
       previousTime = sample.time;
-      const x = valueAt(sample, kind === "scatter" ? "error" : "model.a");
-      const y = valueAt(sample, kind === "scatter" ? "power.applied_percent" : "model.b");
+      const x = valueAt(sample, kind === "scatter" ? "error" : kind === "outdoor" ? "temperature.outdoor" : "model.a");
+      const y = valueAt(sample, kind === "model" ? "model.b" : "power.applied_percent");
       if (!Number.isFinite(sample.time) || sample.time < 0 || sample.time > 8.64e12 ||
           ["unknown", "unavailable"].includes(sample.state) || x === null || y === null ||
-          (kind === "scatter" && (y < 0 || y > 100))) {
+          (kind !== "model" && (sample.state === "inactive" || y < 0 || y > 100))) {
         ++segment;
         continue;
       }

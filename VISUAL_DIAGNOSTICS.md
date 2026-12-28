@@ -1,4 +1,4 @@
-# Visual diagnostics 0.3
+# Visual diagnostics 0.7
 
 
 ## Supervision · chronologie et vue par pièce
@@ -143,7 +143,10 @@ ne transforme pas le schéma du régulateur courant en historique.
 
 | Vue | Champs de la même publication | Lecture et exclusions |
 | --- | --- | --- |
-| Supervision : nuage écart / commande | `history.setpoint.filtered_setpoint - history.temperature.indoor`, `history.power.applied_percent` | Écart filtré, distinct de l’erreur I brute. Commande appliquée entre 0 et 100 %, zéro conservé. Une publication sans les deux valeurs est exclue. Le nombre de points n’est pas une durée ni une densité de temps. |
+| Supervision · nuage écart / commande | Consigne de la génération du point moins `history.temperature.indoor`, puis `history.power.applied_percent` | Consigne filtrée avant 1.0, publiée ensuite. En présence de deux références valides, le nuage demande un zoom. La série temporelle les sépare. |
+| Supervision · répartition et disponibilité | `history.temperature.indoor` et `history.temperature.setpoint` ou `history.setpoint.filtered_setpoint` | Tous les couples valides de la fenêtre, sans réduction à 600 points. Statuts inconnus, inactifs, indisponibles et couples incomplets exclus des barres. Les publications reçues restent au dénominateur. Pas de distribution commune entre contextes, unités ou générations incompatibles. |
+| Supervision · température extérieure / commande | `history.temperature.outdoor` et `history.power.applied_percent` | Même publication, deux valeurs finies, commande entre 0 et 100 % inclus. Aucune substitution du direct, aucune régression. La mesure extérieure peut avoir été mémorisée par SmartPI. Les modes et consignes peuvent varier. |
+| Synthèse sur grand écran | `live.temperature.indoor`, consigne SmartPI du même diagnostic, `live.power.applied_percent`, `live.summary.step` ou `live.learning.stage` | Valeurs actuelles distinctes de la sélection historique et de la consigne active du thermostat. |
 | Régulation : demande et sortie | `history.power.command_percent`, `history.power.applied_percent` | La demande reste non écrêtée ; sortie valide entre 0 et 100 %. Les deux courbes sont absentes si le couple est incomplet. La zone entre elles n’est ni une énergie perdue ni une cause d’écart ; les escaliers ne sont pas des mesures intermédiaires. |
 | Santé du modèle : parcours A/B | `history.model.a`, `history.model.b` | Couples publiés simultanément, dans l’ordre des publications. Les répétitions consécutives sont regroupées avec leurs dates et effectifs ; elles ne deviennent pas un compteur de mises à jour acceptées. La confiance actuelle ne qualifie pas rétroactivement ces points. |
 
@@ -171,9 +174,9 @@ durée de confort. Les RMSE du modèle de pièce et leurs effectifs par horizon
 viennent du dernier instantané SmartPI. Le diagnostic ne date pas les
 comparaisons conservées et le zoom Recorder ne recalcule pas ces scores.
 
-Le nuage conserve la convention °C des graphiques historiques existants ; ce
-n’est pas une extension complète de leur compatibilité °F. A est libellé
-°C/min/u, B min⁻¹. Ces couples n’établissent ni identifiabilité, ni convergence,
+Les axes indiquent l’unité archivée ou « unité source » quand elle manque.
+Une fenêtre avec plusieurs unités incompatibles ne fournit aucun axe commun.
+A utilise l’unité source/min/u et B min⁻¹. Ces couples n’établissent ni identifiabilité, ni convergence,
 ni causalité. Il n’y a pas de nouvelle estimation ou de score de performance.
 
 Matrice confrontée à `diagnostics.py` SmartPI au SHA
@@ -311,12 +314,13 @@ Revenir au direct retire le repère et affiche l’instantané courant.
 Les métriques intégrées, les comparaisons de réglages et le banc de simulation
 demandent leur propre contrat de données et leur validation expérimentale.
 
-## Lecture des écarts (0.2.2)
+## Lecture des écarts (0.7.0)
 
-La vue Évolution résume les publications de sa fenêtre et de sa source actives.
+La vue Supervision résume les publications de sa fenêtre et de sa source actives.
 Un couple valide contient `history.temperature.indoor` et
-`history.setpoint.filtered_setpoint`, numériques et finis dans la même
-publication v2. L’écart signé vaut consigne filtrée moins température intérieure.
+la consigne de la même publication, numériques et finies. L’écart signé vaut
+consigne moins température intérieure. Avant 1.0, la référence est la consigne
+filtrée. Depuis 1.0, elle vient de `history.temperature.setpoint`.
 La médiane signée et la médiane absolue décrivent respectivement le centre et
 la taille de l’écart parmi les observations. Pour un effectif pair, le calcul
 prend le milieu des deux valeurs centrales. Deux couples sont requis pour le

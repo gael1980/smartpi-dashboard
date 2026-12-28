@@ -2,8 +2,8 @@ import { LitElement, html, css, unsafeCSS } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import uPlot from "uplot";
 import plotCSS from "uplot/dist/uPlot.min.css";
-import { sameSampleContext, valueAt, type LearningMark, type Sample } from "../utils/timeseries";
-import {commandPair, DiagnosticProjection} from "../utils/diagnostic-projection";
+import { valueAt, type LearningMark, type Sample } from "../utils/timeseries";
+import {ChartData, continuous, seriesValue} from "../utils/chart-data";
 import {tr, locale} from "../i18n";
 export interface Curve {
   label: string;
@@ -29,6 +29,7 @@ export class TimeChart extends LitElement {
   @property({ type: Boolean }) commandComparison = false;
   @property({ type: Boolean }) recorder = false;
   @state() private legendTime: number | null = null;
+  private data = new ChartData([], [], [0,1], false, false);
   private lastSamples?: Sample[];
   private lastSignature = "";
   private plot?: uPlot;
@@ -89,8 +90,6 @@ export class TimeChart extends LitElement {
   protected willUpdate(changed: Map<string, unknown>) {
     if (changed.has("syncKey")) this.legendTime = null;
     if (changed.has("selectedTime")) this.legendTime = this.selectedTime;
-  }
-  protected updated(changed: Map<string, unknown>) {
     const signature = JSON.stringify([
       this.curves,
       this.heading,
@@ -101,12 +100,20 @@ export class TimeChart extends LitElement {
       this.recorder,
       this.range,
     ]);
-    if (this.lastSamples === this.samples && this.lastSignature === signature) {
+    if (this.lastSamples !== this.samples || this.lastSignature !== signature) {
+      this.lastSamples = this.samples;
+      this.lastSignature = signature;
+      this.data = new ChartData(this.samples,this.curves,this.range,this.commandComparison,this.recorder);
+      this.needsDraw = true;
+    }
+  }
+  private needsDraw = false;
+  protected updated(changed: Map<string, unknown>) {
+    if (!this.needsDraw) {
       if (changed.has("selectedTime") || changed.has("marks")) this.plot?.redraw(false, false);
       return;
     }
-    this.lastSamples = this.samples;
-    this.lastSignature = signature;
+    this.needsDraw = false;
     this.draw();
   }
   private inspect(time: number) {
@@ -128,25 +135,6 @@ export class TimeChart extends LitElement {
     const index = this.curves.findIndex((curve) => curve.path === path);
     if (index >= 0 && this.hiddenCurves.has(this.curves[index].path))
       this.toggleSeries(index);
-  }
-  private continuous(previous: Sample, current: Sample) {
-    const elapsed = current.time - previous.time;
-    return elapsed > 0 && elapsed <= DiagnosticProjection.GAP_SECONDS &&
-      sameSampleContext(previous, current);
-  }
-  private recorderIntervals(): number[] {
-    if (!this.recorder) return [];
-    const intervals: number[] = [];
-    for (let i = 1; i < this.samples.length; i++) {
-      const previous = this.samples[i - 1], current = this.samples[i];
-      const elapsed = current.time - previous.time;
-      if (elapsed > DiagnosticProjection.GAP_SECONDS && elapsed <= 30 * 60 &&
-          sameSampleContext(previous, current) &&
-          ![previous.state, current.state].some(state => ["inactive", "unavailable", "unknown"].includes(state))) {
-        intervals.push(i);
-      }
-    }
-    return intervals;
   }
   private drawRecorderLinks(u: uPlot, intervals: readonly number[]) {
     if (!intervals.length) return;
@@ -202,7 +190,7 @@ export class TimeChart extends LitElement {
       const previous = this.samples[i - 1], current = this.samples[i];
       const before = valueAt(previous, "temperature.indoor");
       const after = valueAt(current, "temperature.indoor");
-      const next = before === null || after === null || !this.continuous(previous, current)
+      const next = before === null || after === null || !continuous(previous, current)
         ? 0 : Math.sign(after - before);
       if (next !== direction) {
         flush();
@@ -274,19 +262,9 @@ export class TimeChart extends LitElement {
     const curves = this.curves;
     const states = curves.length === 1 ? curves[0].states : undefined;
     this.dispose();
-    if (
-      !this.samples.length ||
-      !this.samples.some((s) =>
-        this.curves.some((c) => this.seriesValue(s, c) !== null),
-      )
-    )
-      return;
+    if (!this.data.count) return;
     this.readTheme();
-    const data: uPlot.AlignedData = [
-      this.samples.map((s) => s.time),
-      ...this.curves.map((c) => this.samples.map((s) => this.seriesValue(s, c))),
-    ];
-    const recorderIntervals = this.recorderIntervals();
+    const {aligned:data, recorderIntervals} = this.data;
     this.applying = true;
     this.plot = new uPlot(
       {
@@ -352,8 +330,8 @@ export class TimeChart extends LitElement {
             spanGaps: false,
             gaps: (u: uPlot, _series: number, start: number, end: number, gaps: uPlot.Series.Gaps) => {
               const extra: uPlot.Series.Gaps = [...gaps];
-              for (let i = start + 1; i <= end; i++) {
-                if (!this.continuous(this.samples[i - 1], this.samples[i])) {
+              for (const i of this.data.breaks) {
+                if (i > start && i <= end) {
                   extra.push([Math.round(u.valToPos(this.samples[i - 1].time, "x", true)), Math.round(u.valToPos(this.samples[i].time, "x", true))]);
                 }
               }
@@ -455,23 +433,15 @@ export class TimeChart extends LitElement {
     });
     this.observer.observe(target);
   }
-  private seriesValue(sample: Sample, curve: Curve) {
-    if (!this.commandComparison) return valueAt(sample, curve.path);
-    const pair = commandPair(sample);
-    return pair === null ? null : curve.path === "power.command_percent" ? pair[0] : curve.path === "power.applied_percent" ? pair[1] : null;
-  }
   private formatValue(curve: Curve, value: number) {
     return curve.states?.[value] ?? value.toLocaleString(locale(), {
-      maximumFractionDigits: curve.unit.includes("min") ? 6 : 3,
+      maximumFractionDigits: curve.unit.includes("min") ? 6 : curve.unit === "%" ? 1 : ["temperature.indoor","temperature.outdoor","temperature.setpoint","temperature.anticipated","setpoint.filtered_setpoint","water.water_temperature"].includes(curve.path) || curve.path.startsWith("error") ? 2 : 3,
     }) + (curve.unit ? " " + curve.unit : "");
   }
   render() {
-    const count = this.samples.filter((s) =>
-      this.curves.some((c) => this.seriesValue(s, c) !== null),
-    ).length;
-    const visible = this.samples.filter(s => s.time >= this.range[0] && s.time <= this.range[1]);
-    const selected = visible.find(s => s.time === this.legendTime);
-    const publication = selected ?? visible.at(-1);
+    const {count,latest} = this.data;
+    const selected = this.data.at(this.legendTime);
+    const publication = selected ?? latest;
     const showLatest = !selected;
     return html`<h3>${this.heading}</h3>
       <div class="series-controls" role="group" aria-label="${tr("Séries affichées")}">
@@ -502,13 +472,12 @@ export class TimeChart extends LitElement {
       ${publication ? html`<div class="publication-values" aria-label="${tr("Valeurs de la publication")}">
         <div class="publication-date">${showLatest ? tr("Dernière publication de la fenêtre") : tr("Publication sélectionnée")}
           · <time datetime=${new Date(publication.time * 1000).toISOString()}>${new Date(publication.time * 1000).toLocaleString(locale())}</time>
-          ${!showLatest ? html`<button type="button" @click=${() => {if (this.inspectable) this.inspect(visible.at(-1)!.time); else this.legendTime = null;}}>${tr("Dernière publication")}</button>` : ""}</div>
+          ${!showLatest ? html`<button type="button" @click=${() => {if (this.inspectable) this.inspect(latest!.time); else this.legendTime = null;}}>${tr("Dernière publication")}</button>` : ""}</div>
         <dl>${this.curves.map(c => {
-          const value = this.seriesValue(publication, c);
+          const value = seriesValue(publication, c.path, this.commandComparison);
           return html`<div class=${this.hiddenCurves.has(c.path) ? "series-muted" : ""}>
             <dt><span style=${"background:" + c.color} aria-hidden="true"></span>${c.label}</dt>
-            <dd>${value === null ? tr("Absente à cet instant") : c.states?.[value] ??
-              value.toLocaleString(locale(), {maximumFractionDigits: 3}) + " " + c.unit}</dd>
+            <dd>${value === null ? tr("Absente à cet instant") : this.formatValue(c,value)}</dd>
           </div>`;
         })}</dl>
       </div>` : html`<p>${tr("Aucune publication dans cette fenêtre.")}</p>`}
@@ -538,7 +507,7 @@ export class TimeChart extends LitElement {
                           : new Date(s.time * 1000).toLocaleString(locale())}</td>
                         ${this.curves.map(
                           (c) => {
-                            const value = this.seriesValue(s, c);
+                            const value = seriesValue(s, c.path, this.commandComparison);
                             return html`<td>${value === null ? tr("Indisponible") : c.states ? this.formatValue(c, value) : value}</td>`;
                           },
                         )}

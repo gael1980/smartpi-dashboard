@@ -25,6 +25,10 @@ Avec SmartPI 1.1, l’aperçu affiche l’étape, la progression, l’activité 
 | **Santé du modèle** | Coefficients A/B, délais de réponse et confiance selon les diagnostics. Le modèle de pièce expérimental est comparé à la référence « température inchangée » à 1 h, 2 h, 6 h et 12 h, avec le nombre de vérifications publié. |
 | **Apprentissage** | Mesures A et B retenues et capacité publiée, généralement 31 par coefficient. Les dates sous les barres décrivent les changements de compteur observés en session. Le nombre de périodes calmes et la dernière période apparaissent si SmartPI les publie. |
 
+Le sélecteur dans l’en-tête permet de changer de pièce sans remonter la page. Sur grand écran, la synthèse utilise les valeurs d’une même publication SmartPI. La consigne active du thermostat reste visible dans le trajet thermique.
+
+Dans **Supervision**, choisissez l’une des huit tranches pour filtrer la répartition des écarts. La disponibilité compare les couples valides aux publications reçues. Le nuage température extérieure / commande permet d’inspecter chaque point affiché. Les deux valeurs viennent de la même publication. Une fenêtre traversant une migration distingue les deux références de consigne.
+
 ## Sources des données
 
 Le Dashboard utilise les diagnostics SmartPI publiés par Home Assistant. `attributes.live` contient l’état actuel et `attributes.history` fournit les champs archivés via la commande officielle Recorder. Les observations de session restent séparées de Recorder. Les pointillés signalent des publications Recorder espacées de plus de 10 et jusqu’à 30 minutes. Le volet **Qualité des données** dénombre les valeurs absentes par série et permet de zoomer sur le plus long intervalle.

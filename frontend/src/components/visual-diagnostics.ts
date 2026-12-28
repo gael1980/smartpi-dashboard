@@ -1,4 +1,6 @@
-import { LitElement, html, svg, css, nothing } from "lit";
+import type {ModelMetrics} from "./views/types";
+import {diagnosticsStyles} from "./diagnostics-styles";
+import { LitElement, html, svg, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import {
   display,
@@ -19,8 +21,11 @@ import { diagnosticLabel } from "../utils/smartpi-explanations";
 import "./time-chart";
 import {archivedDiagnostic} from "../utils/archived-diagnostic";
 import "./control-diagram";
-import "./command-chain";
 import "./diagnostic-projection";
+import {supervisionView} from "./views/supervision";
+import {regulationView} from "./views/regulation";
+import {modelView} from "./views/model";
+import {learningView} from "./views/learning";
 import type { Curve, TimeChart } from "./time-chart";
 import {dateTimeFormat, tr, N_, numberFormat, perLanguage, locale} from "../i18n";
 // Curve labels are translated once per language; identities stay stable for comparisons.
@@ -73,7 +78,6 @@ const curveSets = perLanguage(() => {
   ];
   return {temp, learningTemp, power};
 });
-const learningKinds = ["A", "B", N_("Chauffe"), N_("Refroidissement")] as const;
 
 const signedDegrees = () => numberFormat({
   maximumFractionDigits: 2,
@@ -137,6 +141,7 @@ export class VisualDiagnostics extends LitElement {
     await this.updateComplete;
     this.renderRoot.querySelector<HTMLElement>("#inspection-title")?.focus();
   }
+  private eventCache?: {all:Sample[]; locale:string; events:ReturnType<typeof observedEvents>};
   private filteredCache?: {
     all: Sample[];
     locale: string;
@@ -145,6 +150,12 @@ export class VisualDiagnostics extends LitElement {
     samples: Sample[];
     events: ReturnType<typeof observedEvents>;
     tracking: ReturnType<typeof observedTracking>;
+    complete: number;
+    gaps: number;
+    hasV1: boolean;
+    hasLegacy: boolean;
+    unit: string;
+    compatible: boolean;
   };
   private get usingRecorder() {
     return (
@@ -179,6 +190,9 @@ export class VisualDiagnostics extends LitElement {
     const samples = all.filter(
       (s) => s.time >= this.range[0] && s.time <= this.range[1],
     );
+    if (this.eventCache?.all !== all || this.eventCache.locale !== locale()) {
+      this.eventCache = {all,locale:locale(),events:observedEvents(all)};
+    }
     return (this.filteredCache = {
       all,
       locale: locale(),
@@ -186,7 +200,13 @@ export class VisualDiagnostics extends LitElement {
       end: this.range[1],
       samples,
       tracking: observedTracking(samples),
-      events: observedEvents(all).filter(
+      complete: samples.filter(s => valueAt(s, "error") !== null && valueAt(s, "power.applied_percent") !== null).length,
+      gaps: samples.filter((s,i) => i>0 && s.time-samples[i-1].time>600).length,
+      hasV1: samples.some(isSmartPIV1),
+      hasLegacy: samples.some(s => !isSmartPIV1(s) && valueAt(s, "setpoint.filtered_setpoint") !== null),
+      unit: archivedUnit(samples),
+      compatible: compatibleSampleUnits(samples),
+      events: this.eventCache.events.filter(
         (e) => e.time >= this.range[0] && e.time <= this.range[1],
       ),
     });
@@ -209,6 +229,7 @@ export class VisualDiagnostics extends LitElement {
   disconnectedCallback() {
     ++this.generation;
     this.filteredCache = undefined;
+    this.eventCache = undefined;
     this.recorder = [];
     this.session = [];
     this.loading = false;
@@ -279,12 +300,12 @@ export class VisualDiagnostics extends LitElement {
       if (generation === this.generation) this.loading = false;
     }
   }
-  private trackingPanel(tracking: ReturnType<typeof observedTracking>, total: number, unit: string, v1: boolean) {
+  private trackingPanel(tracking: ReturnType<typeof observedTracking>, total: number, unit: string, v1: boolean, mixed: boolean) {
     const { pairs, signedMedian, absoluteMedian, largestInterval, firstTime, lastTime } = tracking;
     return html`<section class="pane tracking" aria-labelledby="tracking-heading">
       <div class="tracking-title">
-        <h3 id="tracking-heading">${v1 ? tr("Écart à la consigne") : tr("Écart à la consigne filtrée")}</h3>
-        <span>${v1 ? tr("Consigne − température intérieure") : tr("Consigne filtrée − température intérieure")}</span>
+        <h3 id="tracking-heading">${mixed ? tr("Écarts par référence") : v1 ? tr("Écart à la consigne") : tr("Écart à la consigne filtrée")}</h3>
+        <span>${mixed ? tr("Consigne filtrée ou publiée selon la période") : v1 ? tr("Consigne − température intérieure") : tr("Consigne filtrée − température intérieure")}</span>
       </div>
       <dl class="metrics">
         <div><dt>${tr("Couples valides")}</dt><dd>${pairs} / ${total}</dd></div>
@@ -297,8 +318,8 @@ export class VisualDiagnostics extends LitElement {
           ? tr("Couple observé le {0}", new Date(firstTime * 1000).toLocaleString(locale()))
           : tr("Couples observés du {0} au {1}", new Date(firstTime * 1000).toLocaleString(locale()), new Date(lastTime * 1000).toLocaleString(locale()))}
       </p>`}
-      ${pairs >= 2 && signedMedian === null ? html`<p>${tr("Résumé indisponible : les couples traversent des unités ou des contextes enregistrés différents. Réduisez la période.")}</p>` : nothing}
-      <p>${pairs < 2
+      ${!mixed && pairs >= 2 && signedMedian === null ? html`<p>${tr("Résumé indisponible : les couples traversent des unités ou des contextes enregistrés différents. Réduisez la période.")}</p>` : nothing}
+      <p>${mixed ? tr("Références ou contextes différents. Zoomez sur une période homogène.") : pairs < 2
         ? tr("Deux couples valides dans la fenêtre sont nécessaires pour résumer l’écart.")
         : v1 ? tr("Un écart positif indique une température sous la consigne. La médiane absolue indique la taille typique de l’écart observé.")
           : tr("Un écart positif indique une température sous la consigne filtrée. La médiane absolue indique la taille typique de l’écart observé.")}</p>
@@ -326,7 +347,10 @@ export class VisualDiagnostics extends LitElement {
         v1: path === "setpoint.filtered_setpoint" ? false : path === "temperature.indoor" ? undefined : true,
       })),
       ...power,
-      {path: "error", label: tr("Écart à la consigne")},
+      {path: "temperature.outdoor", label: tr("Température extérieure"), optional:true},
+      ...(hasV1 ? [{path:"error.published", label:tr("Écart à la consigne"), v1:true}] : []),
+      ...(temperatureCurves.some(c=>c.path==="setpoint.filtered_setpoint")
+        ? [{path:"error.filtered", label:tr("Écart filtré"), v1:false}] : []),
       ...(hasV1 ? [
         {path: "power.p_percent", label: tr("Terme proportionnel P"), v1: true},
         {path: "power.i_percent", label: tr("Terme intégral I"), v1: true},
@@ -595,11 +619,12 @@ export class VisualDiagnostics extends LitElement {
     if (!d) return nothing;
     const fromRecorder = this.usingRecorder,
       all = fromRecorder ? this.recorder : this.session;
-    const { samples, events, tracking } = this.windowData(all);
+    const windowData = this.windowData(all);
+    const {samples, events, tracking, unit: chartUnit, compatible: unitCompatible} = windowData;
     const v1 = isSmartPIV1(d);
-    const hasV1 = samples.length ? samples.some(isSmartPIV1) : v1;
-    const hasLegacy = samples.length ? samples.some(sample => !isSmartPIV1(sample) &&
-      valueAt(sample, "setpoint.filtered_setpoint") !== null) : !v1;
+    const hasV1 = samples.length ? windowData.hasV1 : v1;
+    const hasLegacy = samples.length ? windowData.hasLegacy : !v1;
+    const mixed = hasV1 && hasLegacy;
     const temperatureCurves = hasV1 ? [
       ...(hasLegacy ? temp : temp.slice(0, 1)),
       {label: tr("Consigne"), path: "temperature.setpoint", color: "#9b6ac1", unit: "°C", step: true},
@@ -617,7 +642,6 @@ export class VisualDiagnostics extends LitElement {
     const selected = supervision && point?.entityId === d.entityId && point.recorder === fromRecorder
       ? samples.find((sample) => sample.time === point.time)
       : undefined;
-    const chartUnit = archivedUnit(samples);
     const liveUnit = d.temperatureUnit ?? tr("unité source");
     const liveMetric = (label: string, path: string, unit = "", reliability?: string, digits = 2) => {
       const value = reliableValue(d.live, path, reliability);
@@ -625,18 +649,23 @@ export class VisualDiagnostics extends LitElement {
         ? html`<div><span>${label}</span><strong>${display(value, unit.replace("°C", liveUnit), digits)}</strong></div>`
         : nothing;
     };
-    const responseMetrics = [
+    const responseMetrics: ModelMetrics["responseMetrics"] = [
       liveMetric(tr("Temps mort du modèle de réponse"), "model.dead_time_s", " s"),
       liveMetric(tr("Constante de temps de l’émetteur"), "model.response_time_constant_s", " s"),
     ];
+    const windowView = {d, samples, fromRecorder, range:this.range};
+    const useSession = () => {this.preferSession = true; this.inspection = undefined; this.replay = false;};
+    const setRange = (range: [number,number]) => {
+      if (range[1] > range[0]) {this.followNow = false; this.range = range;}
+    };
     const chart = (heading: string, curves: Curve[], percent = false, unitSensitive = curves.some(c=>c.unit.includes("°C"))) =>
       html`<section class=${percent ? "chart command-chart" : "chart"}>
-        ${unitSensitive && !compatibleSampleUnits(samples) ? html`<p role="status">${tr("Unités archivées différentes dans cette fenêtre. Réduisez la période pour comparer des valeurs de même unité.")}</p>` : nothing}
+        ${unitSensitive && !unitCompatible ? html`<p role="status">${tr("Unités archivées différentes dans cette fenêtre. Réduisez la période pour comparer des valeurs de même unité.")}</p>` : nothing}
         <smartpi-time-chart
           .heading=${heading}
           .marks=${learning && curves === learningCurves ? marks : []}
           .thermalPhases=${learning && curves === learningCurves}
-          .samples=${!unitSensitive || compatibleSampleUnits(samples) ? samples : []}
+          .samples=${!unitSensitive || unitCompatible ? samples : []}
           .curves=${curves.map(c=>({...c,unit:c.unit.replace("°C",chartUnit)}))}
           .range=${this.range}
           .recorder=${fromRecorder}
@@ -646,10 +675,7 @@ export class VisualDiagnostics extends LitElement {
           .selectedTime=${selected?.time ?? null}
           @inspect-publication=${(e: CustomEvent<number>) => this.inspect(e.detail)}
           @time-range=${(e: CustomEvent<[number, number]>) => {
-            if (e.detail[1] > e.detail[0]) {
-              this.followNow = false;
-              this.range = e.detail;
-            }
+            setRange(e.detail);
           }}
           @plot-layout=${(event: CustomEvent<{left: number; right: number}>) => {
             if (supervision && curves === temperatureCurves) {
@@ -661,6 +687,7 @@ export class VisualDiagnostics extends LitElement {
           ${supervision && curves === temperatureCurves ? this.renderStateTimeline(samples, fromRecorder, selected?.time) : nothing}
         </smartpi-time-chart>
       </section>`;
+    const metrics = {chart, liveMetric, responseMetrics, v1};
     const bandSnapshot = this.deadbandOpen && selected ? archivedDiagnostic(d, selected) : d;
     const bandLive = bandSnapshot.live;
     const bandSettings = this.deadbandOpen ? [
@@ -680,7 +707,7 @@ export class VisualDiagnostics extends LitElement {
       {label: tr("Entrée bande proche · au-dessus de la consigne"), path: "band.above", color: "#9d78bd", unit: "°C", step: true, dash: [6, 4]},
     ] satisfies Curve[]).filter(curve => samples.some(sample => valueAt(sample, curve.path) !== null)) : [];
     const bandState = this.deadbandOpen && samples.some(sample => valueAt(sample, "band.state") !== null);
-    return html`<div class="workspace">
+    return html`<ha-card class="workspace">
       <div class="top">
         <div>
           <h2>${tr("Diagnostic de la régulation")}</h2>
@@ -769,7 +796,7 @@ export class VisualDiagnostics extends LitElement {
             .checked=${this.preferSession}
             @change=${(e: Event) => {
               this.inspection = undefined;
-      this.replay = false;
+              this.replay = false;
               this.livePublicationMissing = false;
               this.preferSession = (e.target as HTMLInputElement).checked;
             }}
@@ -777,7 +804,7 @@ export class VisualDiagnostics extends LitElement {
           ${tr("Session uniquement")}</label
         >
       </div>
-      ${fromRecorder ? html`<p class="foot">${tr("Pointillés entre publications espacées de plus de 10 min et de 30 min au plus. Sur une courbe en escalier, seuls deux points de même valeur sont reliés.")}</p>` : nothing}
+
       ${!fromRecorder
         ? html`<label class="follow"
             ><input
@@ -806,8 +833,9 @@ export class VisualDiagnostics extends LitElement {
         : nothing}
       <details class="pane quality-panel" @toggle=${(e: Event) => {this.qualityOpen = (e.currentTarget as HTMLDetailsElement).open;}}>
         <summary>${tr("Qualité des données de la fenêtre")}</summary>
-        <p>${fromRecorder?"Recorder":"Session"} · ${samples.length} ${tr("publications")} · ${samples.filter(s=>valueAt(s,"temperature.indoor")!==null&&valueAt(s,setpointPath(s))!==null&&valueAt(s,"power.applied_percent")!==null).length} ${hasV1 ? tr("avec mesure, consigne et commande.") : tr("avec mesure, consigne filtrée et commande.")}
-        ${samples.filter((s,i)=>i>0&&s.time-samples[i-1].time>600).length} ${tr("interruption(s) entre publications > 10 min.")}</p>
+      ${fromRecorder ? html`<p class="foot">${tr("Pointillés entre publications espacées de plus de 10 min et de 30 min au plus. Sur une courbe en escalier, seuls deux points de même valeur sont reliés.")}</p>` : nothing}
+        <p>${fromRecorder?"Recorder":"Session"} · ${samples.length} ${tr("publications")} · ${windowData.complete} ${hasV1 ? tr("avec mesure, consigne et commande.") : tr("avec mesure, consigne filtrée et commande.")}
+        ${windowData.gaps} ${tr("interruption(s) entre publications > 10 min.")}</p>
         <p>${tr("Unité historique :")} ${chartUnit}${tr(". Une unité absente des archives n’est pas remplacée par celle du thermostat actuel.")}</p>
         <p>${tr("Les publications sont irrégulières. Ces nombres ne constituent pas un pourcentage de couverture temporelle. Aucun trou n’est rempli et aucune confiance actuelle n’est appliquée au passé.")}</p>
         ${this.qualityOpen && samples.length ? this.renderSeriesQuality(samples, temperatureCurves, power, hasV1, bandCurves) : nothing}
@@ -815,219 +843,23 @@ export class VisualDiagnostics extends LitElement {
       ${supervision && this.livePublicationMissing
         ? html`<p class="notice" role="status">${tr("La publication du direct est introuvable dans la source et la fenêtre affichées. L’inspecteur affiche l’instantané actuel.")}</p>`
         : nothing}
-      ${this.tab === "evolution"
-        ? html`<div class="supervision">
-            ${this.inspectionPanel(d, selected, fromRecorder)}
-            <div class="trends">
-            ${chart(temperatureHeading, temperatureCurves)}
-            ${chart(tr("Commande du régulateur · pas des watts"), power, true)}
-            ${hasV1 && samples.some(s => valueAt(s, "power.p_percent") !== null || valueAt(s, "power.i_percent") !== null)
-              ? chart(tr("Contributions P et I"), [
-                {label: tr("Terme proportionnel P"), path: "power.p_percent", color: "#2689ca", unit: "%", step: true},
-                {label: tr("Terme intégral I"), path: "power.i_percent", color: "#9d78bd", unit: "%", step: true},
-              ]) : nothing}
-            ${chart(hasV1 ? tr("Écart à la consigne publiée") : tr("Écart consigne filtrée − température intérieure"), [
-              {
-                label: hasV1 ? tr("Écart à la consigne") : tr("Écart filtré"),
-                path: "error",
-                color: "#bc7254",
-                unit: "°C",
-              },
-            ])}
-            <p class="foot">
-              ${tr("Écart calculé uniquement avec deux valeurs du même état. Ce n’est pas l’erreur de l’intégrateur ni une mesure de confort. Aucune zone de bande morte n’est extrapolée. Les points sont des publications irrégulières ; une ligne ne constitue pas une mesure intermédiaire.")}
-            </p>
-            ${hasLegacy && hasV1 ? html`<p class="foot">${tr("Avant SmartPI 1.0, l’écart utilise la consigne filtrée. À partir de 1.0, il utilise la consigne publiée. Le résumé requiert des publications d’une même génération.")}</p>` : nothing}
-            ${this.trackingPanel(tracking, samples.length, archivedUnit(samples), hasV1)}
-            <details class="pane deadband" ?open=${this.deadbandOpen}
-              @toggle=${(event: Event) => {this.deadbandOpen = (event.currentTarget as HTMLDetailsElement).open;}}>
-              <summary>${tr("Bande morte")}</summary>
-              ${this.deadbandOpen ? html`
-                ${bandSettings.length ? html`<p class="foot">${selected ? tr("Publication sélectionnée") : tr("Instantané SmartPI")}</p>
-                  <dl class="metrics">${bandSettings.map(([label, path, unit]) => html`<div>
-                    <dt>${label}</dt><dd>${display(at(bandLive, path), unit)}</dd>
-                  </div>`)}</dl>` : nothing}
-                ${bandState ? chart(tr("État publié de la bande morte"), [{
-                  label: tr("Bande morte"), path: "band.state", color: "#39a38a", unit: "", step: true,
-                  states: {0: tr("Hors bande"), 1: tr("Dans la bande")},
-                }]) : html`<p class="foot">${tr("Cette fenêtre ne contient aucun état archivé de la bande morte.")}</p>`}
-                ${bandCurves.length ? chart(bandCurves.some(curve => curve.path === "band.below" || curve.path === "band.above")
-                  ? tr("Écarts et seuils de bande proche") : tr("Écarts autour de la consigne"), bandCurves) : nothing}
-                <p class="foot">${tr("SmartPI publie l’état de la bande morte. Ses seuils d’entrée et de sortie ne sont pas publiés. Les pointillés indiquent les seuils d’entrée de la bande proche en chauffe, lorsque le mode et les seuils figurent dans la même observation.")}</p>
-                ${fromRecorder && !bandState ? html`<button type="button" @click=${() => {this.preferSession = true; this.inspection = undefined;}}>
-                  ${tr("Observer la bande morte en session")}</button>` : nothing}
-              ` : nothing}
-            </details>
-            <details class="pane pi-memory" ?open=${this.piMemoryOpen}
-              @toggle=${(event: Event) => {this.piMemoryOpen = (event.currentTarget as HTMLDetailsElement).open;}}><summary>${tr("Gains et mémoire du PI")}</summary>
-              <p class="foot">${tr("Valeurs internes natives publiées par SmartPI, sur trois échelles séparées et sans conversion d’unité. L’état de l’intégrale décrit sa mémoire interne, pas sa contribution à la commande ni un pourcentage de chauffe. Seuls les champs archivés dans la source et la fenêtre sélectionnées sont tracés ; une valeur absente reste un trou.")}</p>
-              ${this.piMemoryOpen ? html`${chart(tr("Gain proportionnel Kp"), [{label:tr("Kp publié"),path:"control.kp",color:"#2689ca",unit:"",step:true}], false, true)}
-              ${chart(tr("Gain intégral Ki"), [{label:tr("Ki publié"),path:"control.ki",color:"#9d78bd",unit:"",step:true}], false, true)}
-              ${chart(tr("État de l’intégrale"), [{label:tr("Mémoire intégrale publiée"),path:"temperature.integral_error",color:"#bc7254",unit:""}], false, true)}` : nothing}
-            </details>
-            <section class="chart"><smartpi-diagnostic-projection .samples=${samples} kind="scatter"
-              .source=${fromRecorder ? "Recorder" : "Session"} .contextId=${`${d.entityId}/${fromRecorder}/${this.range.join('/')}`}
-              .inspectable=${true} @inspect-publication=${(e: CustomEvent<number>) => this.inspect(e.detail)}></smartpi-diagnostic-projection></section>
-            </div></div>`
-        : this.tab === "regulation"
-          ? html`<section class="pane">
-                <smartpi-control-diagram
-                  .diagnostic=${d}
-                  .expert=${this.expert}
-                ></smartpi-control-diagram>
-                <button class="open-supervision" type="button"
-                  @click=${() => void this.openLivePublication()}>${tr("Voir dans Supervision")}</button>
-              </section>
-              <details class="pane chain-details">
-                <summary>${tr("Chaîne de commande détaillée")}</summary>
-                <smartpi-command-chain .diagnostic=${d}></smartpi-command-chain>
-              </details>
-              <section class="pane command-comparison">
-                <p class="foot">${fromRecorder ? "Recorder" : "Session"} · ${new Date(this.range[0] * 1000).toLocaleString(locale())} → ${new Date(this.range[1] * 1000).toLocaleString(locale())}</p>
-                <smartpi-time-chart .heading=${tr("Demande et sortie · écart de commande")}
-                  .samples=${samples} .range=${this.range} .percent=${true} .commandComparison=${true} .syncKey=${d.entityId}
-                  .recorder=${fromRecorder}
-                  .curves=${[power[1], power[0]]}
-                  @time-range=${(e: CustomEvent<[number, number]>) => {if (e.detail[1] > e.detail[0]) {this.followNow = false; this.range = e.detail;}}}></smartpi-time-chart>
-                <p class="foot">${tr("La zone montre l’écart entre demande publiée et sortie appliquée. Elle s’interrompt dès qu’une valeur manque ou que deux publications sont espacées de plus de 10 min.")}</p>
-              </section>`
-          : learning ? html`
-              <section class="pane">
-                <div class="periods" role="group" aria-label="${tr("Repères d’apprentissage")}">
-                  ${learningKinds.map((kind, i) => html`
-                    <button type="button" aria-pressed=${!this.hiddenLearning.includes(kind)}
-                      @click=${() => {
-                        this.hiddenLearning = this.hiddenLearning.includes(kind)
-                          ? this.hiddenLearning.filter((item) => item !== kind)
-                          : [...this.hiddenLearning, kind];
-                      }}>${["●", "◆", "↑", "↓"][i]} ${tr(kind)}</button>`)}
-                </div>
-                <p class="foot">${tr("Les repères sont datés à la publication ou à l’observation. Les lettres A et B indiquent une hausse du compteur de mises à jour acceptées ou de mesures collectées entre deux publications. Le détail distingue les deux. Deux lettres à la même date peuvent regrouper des apprentissages survenus à des instants différents.")}
-                  ${samples.some((sample) => at(sample.live, "learning") !== undefined)
-                    ? tr("Consultez le détail pour connaître l’intervalle observé.")
-                    : tr("Cette source ne contient pas les compteurs historiques. Les repères A/B sont indisponibles ici. La session conserve les diagnostics reçus pendant l’ouverture du panneau.")}
-                  ${tr("Zoomez pour séparer les repères rapprochés.")}</p>
-                <p class="foot">${tr("Fond orange · température en hausse. Fond bleu · température en baisse. Fond neutre · valeur stable ou absente. Ces intervalles comparent les mesures successives.")}</p>
-                ${fromRecorder && !samples.some((sample) => at(sample.live, "learning") !== undefined)
-                  ? html`<p class="notice">${tr("Le Recorder sélectionné contient les courbes, mais pas les compteurs d’apprentissage. Les événements passés ne peuvent pas être datés.")}
-                    <button type="button" @click=${() => { this.preferSession = true; this.inspection = undefined; }}>
-                      ${tr("Observer les prochains apprentissages en session")}</button></p>` : nothing}
-                ${chart(temperatureHeading, learningCurves)}
-                ${this.renderQuietPeriods(d)}
-                ${chart(tr("Activité du régulateur · commande appliquée"), [power[0]], true)}
-                <p class="foot">${tr("En mode chauffage, une commande positive correspond à une chauffe commandée, zéro à un arrêt de commande. La température peut encore monter après l’arrêt. La commande est exprimée en pourcentage.")}</p>
-                ${samples.some((sample) => at(sample.live, "learning.emea_samples_a") !== undefined || at(sample.live, "learning.emea_samples_b") !== undefined)
-                  ? chart(tr("Collecte du modèle · nombre de mesures conservées"), [
-                    {label:tr("Mesures A"), path:"live.learning.emea_samples_a", color:"#17638d", unit:"mesures", step:true},
-                    {label:tr("Mesures B"), path:"live.learning.emea_samples_b", color:"#6f448a", unit:"mesures", step:true},
-                  ]) : nothing}
-                ${v1 ? html`<div class="metrics">${responseMetrics}</div>` : html`
-                <div class="metrics">
-                  ${liveMetric(tr("Temps mort en chauffe"), "model.deadtime_heat_s", " s", "model.deadtime_heat_reliable")}
-                  ${liveMetric(tr("Temps mort en refroidissement"), "model.deadtime_cool_s", " s", "model.deadtime_cool_reliable")}
-                </div>
-                <p class="foot">${tr("↑ Chauffe et ↓ Refroidissement repèrent des publications. Les durées sont des médianes. Les bornes des épisodes ne sont pas publiées.")}
-                  ${samples.some((sample) => at(sample.live, "analysis.deadtime") || at(sample.live, "model.deadtime_heat_reliable") !== undefined || at(sample.live, "model.deadtime_cool_reliable") !== undefined)
-                    ? tr("La couverture dépend des données présentes dans chaque publication.")
-                    : tr("Cette fenêtre ne contient pas de diagnostics historiques de temps mort.")}</p>`}
-                <details>
-                  <summary>${tr("Détail des repères (")}${marks.length})</summary>
-                  ${marks.length ? html`<ol>
-                    ${marks.slice(-60).reverse().map((mark) => html`<li>
-                      <time datetime=${new Date(mark.time * 1000).toISOString()}>${new Date(mark.time * 1000).toLocaleString(locale())}</time>
-                      ${mark.observedAt ? tr(" (observation)") : ""} · ${mark.label}
-                    </li>`)}
-                  </ol>
-                  ${marks.length > 60 ? html`<p class="foot">${tr("60 derniers repères. Zoomez pour consulter une plage plus courte.")}</p>` : nothing}`
-                  : html`<p>${tr("Aucun repère observable avec les filtres et les données de cette fenêtre.")}</p>`}
-                </details>
-              </section>`
-          : html`
-              <div class="model-heading">
-                <h3>${v1 ? tr("Modèle A/B (1R1C)") : tr("Modèle appris")}</h3>
-                <span
-                  >${tr("Confiance actuelle :")}
-                  ${display(at(d.live, "model.confidence"))}</span
-                >
-              </div>
-              ${chart(tr("A · gain de chauffe estimé"), [
-                {
-                  label: tr("A appris"),
-                  path: "model.a",
-                  color: "#2689ca",
-                  unit: "°C/min/u",
-                  step: true,
-                },
-              ])}
-              ${chart(tr("B · pertes thermiques estimées"), [
-                {
-                  label: tr("B appris"),
-                  path: "model.b",
-                  color: "#39a38a",
-                  unit: "min⁻¹",
-                  step: true,
-                },
-              ])}
-              ${hasV1 ? chart(tr("Délais du modèle de réponse"), [
-                {label: tr("Temps mort du modèle de réponse"), path: "model.dead_time_s", color: "#2689ca", unit: "s", step: true},
-                {label: tr("Constante de temps de l’émetteur"), path: "model.response_time_constant_s", color: "#39a38a", unit: "s", step: true},
-              ]) : nothing}
-              ${samples.some(s => valueAt(s, "water.water_temperature") !== null)
-                ? chart(tr("Température de l’eau"), [{label: tr("Température de l’eau"), path: "water.water_temperature", color: "#2689ca", unit: "°C"}]) : nothing}
-              <p class="foot">
-                ${tr("La confiance actuelle ne valide pas rétroactivement ces séries. Le contrat history ne contient pas de confiance historique ni de mesures de référence A/B.")}
-              </p>
-              <section class="pane"><smartpi-diagnostic-projection .samples=${samples} kind="model"
-                .source=${fromRecorder ? "Recorder" : "Session"} .contextId=${`${d.entityId}/${fromRecorder}/${this.range.join('/')}`}>
-              </smartpi-diagnostic-projection></section>
-              ${v1 ? html`
-              <section class="pane">
-                <h3>${tr("Modèle de réponse")}</h3>
-                <div class="metrics">
-                  ${responseMetrics}
-                  ${liveMetric(tr("Constante thermique τ"), "model.tau_min", " min", "model.tau_reliable")}
-                  ${liveMetric(tr("Source du modèle de réponse"), "model.response_source")}
-                  ${liveMetric(tr("Confiance du modèle de réponse"), "model.response_confidence")}
-                </div>
-                ${d.available && !responseMetrics.some(metric => metric !== nothing)
-                  ? html`<p>${tr("SmartPI n’a pas encore publié les délais du modèle de réponse.")}</p>` : nothing}
-              </section>
-              ${record(at(d.live, "room_model")) ? html`<section class="pane">
-                <h3>${tr("Modèle de pièce expérimental")}</h3>
-                <p>${tr("SmartPI publie ce modèle pour l’observation uniquement.")}</p>
-                <div class="metrics">
-                  ${liveMetric(tr("État"), "room_model.status")}
-                  ${liveMetric(tr("Suivi du modèle de pièce"), "room_model.tracking")}
-                </div>
-              </section>${this.renderForecastQuality(d)}` : nothing}` : html`<section class="pane">
-                <h3>${tr("Temps morts · instantané")}</h3>
-                <div class="metrics">
-                  ${liveMetric(tr("Temps mort en chauffe"), "model.deadtime_heat_s", " s", "model.deadtime_heat_reliable")}
-                  ${liveMetric(tr("Temps mort en refroidissement"), "model.deadtime_cool_s", " s", "model.deadtime_cool_reliable")}
-                  ${liveMetric(tr("Constante τ"), "model.tau_min", " min", "model.tau_reliable")}
-                  ${liveMetric(tr("Détection :"), "analysis.deadtime.state")}
-                </div>
-                ${["heat", "cool"].every(mode => at(d.live, `model.deadtime_${mode}_reliable`) === false)
-                  ? html`<p>${tr("En attente d’une mesure fiable")}</p>` : nothing}
-              </section>
-              ${record(at(d.live, "analysis.twin")) ? html`<section class="pane">
-                <h3>${tr("Thermal Twin · instantané")}</h3>
-                <div class="metrics">
-                  ${liveMetric(tr("Modèle fiable :"), "analysis.twin.twin_model_reliable")}
-                  ${liveMetric(tr("Initialisation du Twin :"), "analysis.twin.twin_warming_up")}
-                  ${liveMetric(tr("Température estimée"), "analysis.twin.twin_T_hat", " °C", undefined, 4)}
-                  ${liveMetric(tr("Température prédite"), "analysis.twin.twin_T_pred", " °C", undefined, 4)}
-                  ${liveMetric(tr("Innovation"), "analysis.twin.twin_innovation", " °C", undefined, 4)}
-                  ${liveMetric(tr("RMSE innovation · EMA"), "analysis.twin.twin_rmse_30", " °C", undefined, 4)}
-                  ${liveMetric(tr("Perturbation estimée"), "analysis.twin.twin_perturbation_dTdt", " °C/min", undefined, 4)}
-                  ${liveMetric(tr("Équilibre :"), "analysis.twin.twin_T_steady", " °C", "analysis.twin.twin_T_steady_reliable")}
-                  ${liveMetric(tr("Consigne atteignable (prédiction) :"), "analysis.twin.twin_setpoint_reachable", "", "analysis.twin.twin_T_steady_reliable")}
-                </div>
-                <p class="foot">
-                  ${tr("Aucune courbe Twin : ces valeurs ne font pas partie des huit séries Recorder standard. Fiabilité déclarée ≠ exactitude physique démontrée.")}
-                </p>
-              </section>` : nothing}`}
-            `}
+      ${supervision ? supervisionView({
+        ...windowView, chart, temperatureHeading, temperatureCurves, power, hasV1, mixed, chartUnit,
+        inspector: this.inspectionPanel(d, selected, fromRecorder),
+        tracking: this.trackingPanel(tracking, samples.length, chartUnit, hasV1, mixed),
+        deadbandOpen:this.deadbandOpen, piMemoryOpen:this.piMemoryOpen,
+        bandSettings, selected, bandLive, bandState, bandCurves, useSession,
+        toggle: (panel,open) => {this[panel] = open;},
+        inspect: time => this.inspect(time),
+      }) : liveView ? regulationView({
+        ...windowView, expert:this.expert, power, openLivePublication:()=>this.openLivePublication(), setRange,
+      }) : learning ? learningView({
+        ...windowView, ...metrics, marks, hiddenLearning:this.hiddenLearning,
+        setHidden:kinds=>{this.hiddenLearning=kinds;}, quietPeriods:this.renderQuietPeriods(d),
+        temperatureHeading, learningCurves, power, useSession,
+      }) : modelView({
+        ...windowView, ...metrics, hasV1, forecastQuality:()=>this.renderForecastQuality(d),
+      })}
       ${liveView || learning ? nothing : html`<section class="timeline">
         <h3 id="journal-title" tabindex="-1">
           ${tr("Journal des publications")}
@@ -1072,313 +904,7 @@ export class VisualDiagnostics extends LitElement {
             </p>
           </details>`
         : nothing}
-    </div>`;
+    </ha-card>`;
   }
-  static styles = css`
-    .forecast-wrap { max-width: 100%; overflow-x: auto; }
-    .forecast-wrap table { border-collapse: collapse; width: 100%; min-width: 470px; font-size: .88em; }
-    .forecast-wrap th, .forecast-wrap td { padding: 6px 8px; text-align: start; border-bottom: 1px solid var(--divider-color); }
-    .forecast-wrap svg { display: block; width: 124px; height: 22px; }
-    .quality-series table { min-width: 380px; }
-    .quality-series caption { text-align: start; font-weight: var(--ha-font-weight-medium, 500); padding-block: var(--ha-space-2, 8px); }
-    .quality-series button { min-height: 32px; white-space: nowrap; }
-    .state-timeline { display: grid; gap: 8px; margin-block: 10px 14px; }
-    .state-timeline h3, .state-timeline p { margin: 0; }
-    .state-lane { display: grid; gap: 5px; min-width: 0; }
-    .state-lane svg {
-      width: calc(100% - var(--state-plot-left, 0px) - var(--state-plot-right, 0px));
-      margin-left: var(--state-plot-left, 0px); height: 18px;
-      background: var(--divider-color); border-radius: 3px;
-    }
-    .state-lane svg path { cursor: pointer; }
-    .state-legend { display: flex; gap: 5px 13px; flex-wrap: wrap; font-size: .83em; overflow-wrap: anywhere; }
-    .state-legend i { display: inline-block; width: .65em; height: .65em; margin-inline-end: .4em; border-radius: 2px; }
-    .state-publications { display: grid; gap: 4px; padding-inline-start: 1.1em; }
-    .state-publications button { max-width: 100%; text-align: start; overflow-wrap: anywhere; }
-
-    .replay-bar{grid-column:1/-1;border:2px solid var(--primary-color);border-radius:8px;padding:14px;margin:10px;color:var(--primary-text-color)}
-    .replay-bar label{display:block;font-size:13px;margin:12px 0}.replay-bar input{display:block;width:100%;min-height:44px;accent-color:var(--primary-color)}
-    .replay-bar button{min-height:44px}.replay-bar p,.quality-panel p{font-size:12px;line-height:1.5}.quality-panel summary{cursor:pointer;min-height:44px;padding-top:12px}
-
-    :host {
-      display: block;
-      margin-top: 22px;
-    }
-    .workspace {
-      background: var(--card-background-color);
-      border: 1px solid var(--divider-color);
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .top {
-      padding: 22px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 13px;
-      color: var(--secondary-text-color);
-    }
-    h2 {
-      font-size: 21px;
-      margin: 6px 0;
-    }
-    h3 {
-      font-size: 16px;
-    }
-    nav {
-      display: flex;
-      padding: 0 24px;
-      border-bottom: 1px solid var(--divider-color);
-      gap: 18px;
-    }
-    button {
-      font: inherit;
-      color: inherit;
-      background: transparent;
-      border: 1px solid var(--ha-color-border-neutral-normal,var(--divider-color));
-      padding: var(--ha-space-2,8px) var(--ha-space-3,12px);
-      border-radius: var(--ha-border-radius-md,8px);
-      cursor: pointer;
-      min-height: 40px;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: wait;
-    }
-    nav button {
-      border: 0;
-      border-radius: 0;
-      border-bottom: 3px solid transparent;
-      padding: 12px 2px;
-    }
-    nav button.active {
-      border-bottom-color: var(--primary-color);
-      font-weight: 650;
-    }
-    button.chosen {
-      background: var(--primary-color);
-      color: var(--text-primary-color, #fff);
-    }
-    .toolbar {
-      padding: 18px 24px 12px;
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .periods,
-    .tools {
-      display: flex;
-      gap: var(--ha-space-1,4px);
-      flex-wrap: wrap;
-    }
-    .source {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 0 24px 16px;
-      font-size: 11px;
-      color: var(--secondary-text-color);
-      border-bottom: 1px solid var(--divider-color);
-    }
-    .source strong {
-      color: var(--primary-text-color);
-    }
-    .expert {
-      font-size: 12px;
-      white-space: nowrap;
-    }
-    label {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      min-height: 32px;
-    }
-    input {
-      accent-color: var(--primary-color);
-    }
-    .notice {
-      padding: 12px 24px;
-      background: var(--secondary-background-color);
-      font-size: 13px;
-    }
-    .open-supervision, .chain-details summary { min-height: 44px; }
-    .chain-details summary { cursor: pointer; }
-    .chart,
-    .pane {
-      padding: 22px 24px;
-      border-bottom: 1px solid var(--divider-color);
-      min-width: 0;
-    }
-    .foot {
-      color: var(--secondary-text-color);
-      font-size: 12px;
-      line-height: 1.6;
-      margin: 14px 24px;
-    }
-    .supervision {
-      display: grid;
-      grid-template-columns: minmax(0, 3fr) minmax(220px, 1fr);
-      grid-template-areas: "synoptic synoptic" "trends publication";
-    }
-    .synoptic { grid-area: synoptic; padding: 12px 24px; border-bottom: 1px solid var(--divider-color); }
-    .trends { grid-area: trends; min-width: 0; }
-    .publication { grid-area: publication; padding: 12px 18px; border-inline-start: 1px solid var(--divider-color); }
-    .publication dt, .inspection-status, .synoptic p { color: var(--secondary-text-color); font-size: 13px; }
-    .publication dd { margin: 4px 0 12px; overflow-wrap: anywhere; }
-    .signal-path { display: flex; flex-wrap: wrap; gap: 8px; }
-    .signal-path li { border: 1px solid var(--divider-color); border-radius: 6px; padding: 8px; }
-    .signal-path .active-path, .timeline button[aria-pressed="true"] { border-color: var(--primary-color); }
-    @media (max-width: 760px) {
-      .supervision { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trends" "publication" "synoptic"; }
-      .publication { border-inline-start: 0; }
-    }
-    .model-heading {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 24px;
-      gap: 12px;
-    }
-    .model-heading span {
-      font-size: 12px;
-    }
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 18px;
-    }
-    .metrics span,
-    .metrics small {
-      display: block;
-      font-size: 12px;
-      color: var(--secondary-text-color);
-      margin: 7px 0;
-    }
-    .metrics strong {
-      font-size: 20px;
-      font-variant-numeric: tabular-nums;
-    }
-    .tracking {
-      background: var(--secondary-background-color, var(--card-background-color));
-      border-inline-start: 3px solid var(--primary-color);
-    }
-    .tracking-title h3 { margin: 0 0 5px; }
-    .tracking-title span, .tracking dt {
-      color: var(--secondary-text-color);
-      font-size: 12px;
-    }
-    .tracking dl { margin: 16px 0 12px; }
-    .tracking dd {
-      margin: 4px 0 0;
-      font-size: 19px;
-      font-weight: 650;
-      font-variant-numeric: tabular-nums;
-    }
-    .tracking p { margin: 10px 0; }
-    .tracking summary { font-size: 13px; font-weight: 600; cursor: pointer; }
-    .pane p {
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .timeline {
-      padding: 16px 24px;
-    }
-    .timeline h3 {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .timeline h3 span {
-      font-size: 11px;
-      font-weight: 400;
-      color: var(--secondary-text-color);
-    }
-    .timeline .foot {
-      margin: 10px 0;
-    }
-    ol {
-      list-style: none;
-      max-height: 350px;
-      overflow: auto;
-      padding: 0;
-    }
-    li {
-      display: flex;
-      gap: 20px;
-      border-top: 1px solid var(--divider-color);
-      padding: 12px 0;
-      font-size: 12px;
-    }
-    li time {
-      color: var(--secondary-text-color);
-      white-space: nowrap;
-    }
-    li strong {
-      font-weight: 500;
-    }
-    li p {
-      color: var(--secondary-text-color);
-      line-height: 1.5;
-    }
-    .provenance {
-      padding: 18px 24px;
-      font-size: 12px;
-      line-height: 1.6;
-    }
-    :focus-visible {
-      outline: 3px solid var(--primary-color);
-      outline-offset: 2px;
-    }
-    @media (max-width: 600px) {
-      .top {
-        align-items: flex-start;
-        flex-direction: column;
-      }
-      h2 {
-        font-size: 18px;
-      }
-      nav {
-        gap: 14px;
-        font-size: 13px;
-      }
-      nav button { min-height: 44px; text-align: start; }
-      .chart,
-      .pane {
-        padding: 18px 10px;
-      }
-      .toolbar,
-      .top,
-      .source,
-      .timeline {
-        padding-left: 14px;
-        padding-right: 14px;
-      }
-      .tools button {
-        font-size: 12px;
-        padding: 8px;
-      }
-      li {
-        flex-direction: column;
-        gap: 6px;
-      }
-      .metrics strong {
-        font-size: 17px;
-      }
-      .model-heading {
-        flex-direction: column;
-        align-items: flex-start;
-      }
-      .timeline h3 {
-        flex-direction: column;
-      }
-      .foot {
-        margin: 12px 14px;
-      }
-    }
-  `;
+  static styles = diagnosticsStyles;
 }

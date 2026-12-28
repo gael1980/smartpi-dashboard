@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — Supervision par pièce
+
+- Les historiques traversant une migration SmartPI distinguent les écarts à la consigne filtrée et à la consigne publiée. Le nuage et la distribution ne mélangent plus les références.
+- Un sélecteur de pièce reste dans l’en-tête. Les cartes sont compactes sur mobile. Une synthèse du diagnostic apparaît sur grand écran.
+- Supervision affiche une distribution signée et la disponibilité des couples par tranche. Chaque tranche filtre la distribution sans modifier la fenêtre des autres graphes.
+- Un nuage relie température extérieure publiée et commande appliquée à une même date, avec inspection au clavier et table de valeurs.
+- Les quatre vues ont leurs propres modules. Les données de tracé et les ruptures sont préparées hors des déplacements du curseur. Les tests navigateur peuvent charger la carte et les styles du frontend officiel épinglé.
+
 ## 0.6.3 — SmartPI 1.1 et qualité de l’historique
 
 - L’aperçu exploite la synthèse publiée par SmartPI 1.1 pour afficher l’étape, la progression, l’activité et l’attente de l’apprentissage. Les diagnostics plus anciens de schéma 2 restent compatibles.
